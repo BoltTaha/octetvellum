@@ -12,11 +12,13 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections import Counter
 from functools import lru_cache
 
 from engines.jadx_engine import JADX_VERSION, decompile_apk
 from engines.process import ProcessCancelled, ProcessError
 from security import redact_analysis
+from security.apk_code_checks import CODE_CHECKS, inspect_recovered_code
 from security.risk_assessment import risk_score
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -32,7 +34,9 @@ PERMISSION_CALL = re.compile(r"\b(requestPermissions|checkSelfPermission|checkCa
 DIGEST_CALL = re.compile(r'\bjava\.security\.MessageDigest\.getInstance\(\s*"(MD5|SHA-?1)"', re.I)
 WEBVIEW_DEBUG_CALL = re.compile(r"\s*(android\.webkit\.)?WebView\.setWebContentsDebuggingEnabled\(\s*true\s*\)\s*;\s*")
 WEBVIEW_IMPORT = re.compile(r"^\s*import android\.webkit\.WebView;\s*$", re.MULTILINE)
-APK_RULES = ("APK001", "APK002", "APK003", "APK004", "APK005", "APK006")
+CODE_RULES = ("APK005", "APK006", *CODE_CHECKS)
+APK_RULES = ("APK001", "APK002", "APK003", "APK004", *CODE_RULES)
+MAX_CODE_FINDINGS_PER_RULE = 8
 
 
 class ApkError(ValueError):
@@ -226,16 +230,44 @@ def _finding(rule, title, severity, cwe, location, detail, remediation):
     }
 
 
-def _source_evidence(classes, components):
+def _source_evidence(classes, components, *, sensitive_values=None):
     references = []
     findings = []
+    counts = Counter()
     class_names = {row["name"] for row in classes}
     for component in components:
         if component["resolved_name"] in class_names:
             component["source_class"] = component["resolved_name"]
+
+    def add(rule, title, severity, cwe, detail, remediation, row, number, lines, confidence="medium", related=None):
+        if counts[rule] >= MAX_CODE_FINDINGS_PER_RULE:
+            return
+        finding = _finding(rule, title, severity, cwe, f"{row['name']}:{number}", detail, remediation)
+        strength = "moderate" if confidence == "low" else "strong"
+        finding.update(
+            classification="Code observation", confidence=confidence, evidence_strength=strength,
+            limitations="Recovered code shows a static signal. Its build conditions, data origin and runtime reachability require review.",
+            risk_score=risk_score(severity, confidence, strength, severity),
+        )
+        finding["evidence"][0].update(kind="Reconstructed Java", source_class=row["name"], line=number,
+                                      detail=lines[number - 1].strip()[:360])
+        if related is not None:
+            finding["evidence"].append({
+                "kind": "Reconstructed Java", "source_class": row["name"], "line": related,
+                "detail": "A remote URL is supplied to this WebView in the same block.",
+            })
+        findings.append(finding)
+        counts[rule] += 1
+
     for row in classes:
-        webview_imported = bool(WEBVIEW_IMPORT.search(row["code"]))
-        for number, line in enumerate(row["code"].splitlines(), 1):
+        code = row["code"]
+        matched, redacted_code, secrets = inspect_recovered_code(code)
+        row["code"] = redacted_code
+        if sensitive_values is not None:
+            sensitive_values.update(secrets)
+        displayed = redacted_code.splitlines()
+        webview_imported = bool(WEBVIEW_IMPORT.search(code))
+        for number, line in enumerate(code.splitlines(), 1):
             if line.lstrip().startswith(("//", "/*", "*")):
                 continue
             api = PERMISSION_CALL.search(line)
@@ -243,26 +275,22 @@ def _source_evidence(classes, components):
                 if len(references) < 300:
                     references.append({"permission": permission, "class": row["name"], "line": number,
                                        "reference": f"{api[1]} on the same line" if api else "Literal or constant",
-                                       "snippet": line.strip()[:360]})
-            if len(findings) >= 30:
-                continue
-            target = f"{row['name']}:{number}"
+                                       "snippet": displayed[number - 1].strip()[:360]})
             webview = WEBVIEW_DEBUG_CALL.fullmatch(line)
             if webview and (webview[1] or webview_imported):
-                finding = _finding("APK006", "WebView debugging enabled in recovered code", "low", "CWE-489", target,
-                                   "A recovered line explicitly enables debugging for the app's embedded browser.",
-                                   "Remove the call from release builds or restrict it to debug-only code.")
+                add("APK006", "WebView debugging enabled in recovered code", "low", "CWE-489",
+                    "A recovered line explicitly enables debugging for the app's embedded browser.",
+                    "Remove the call from release builds or restrict it to debug-only code.",
+                    row, number, displayed)
             elif call := DIGEST_CALL.search(line):
-                finding = _finding("APK005", "Deprecated digest referenced", "low", "CWE-327", target,
-                                   f"Recovered code references MessageDigest.getInstance with {call[1]}.",
-                                   "If the digest protects security-sensitive data, migrate to an appropriate modern primitive.")
-            else:
-                continue
-            finding.update(classification="Code observation", confidence="medium",
-                           limitations="A reconstructed line shows a static signal. Its build conditions, security-sensitive use and runtime reachability require review.",
-                           risk_score=risk_score("low", "medium", "strong", "low"))
-            finding["evidence"][0].update(kind="Reconstructed Java", source_class=row["name"], line=number, detail=line.strip()[:360])
-            findings.append(finding)
+                add("APK005", "Deprecated digest referenced", "low", "CWE-327",
+                    f"Recovered code references MessageDigest.getInstance with {call[1]}.",
+                    "If the digest protects security-sensitive data, migrate to an appropriate modern primitive.",
+                    row, number, displayed)
+        for match in matched:
+            rule = CODE_CHECKS[match.rule]
+            add(match.rule, rule.title, "low", rule.cwe, rule.explanation, rule.remediation,
+                row, match.line, displayed, confidence=rule.confidence, related=match.related_line)
     return references, findings
 
 
@@ -333,7 +361,8 @@ def analyze_apk(raw, filename, log, started=None, *, cancel=None) -> dict:
     else:
         limitations.append("No standard DEX entries were present.")
     log("Android code evidence", "Checking permission literals and selected security-relevant code references.")
-    references, code_findings = _source_evidence(classes, components)
+    sensitive_values = set()
+    references, code_findings = _source_evidence(classes, components, sensitive_values=sensitive_values)
     recovered_names = {row["name"] for row in classes}
     for finding in findings:
         anchor = finding["evidence"][0]
@@ -342,8 +371,11 @@ def analyze_apk(raw, filename, log, started=None, *, cancel=None) -> dict:
     findings.extend(code_findings)
     if coverage and (coverage["omitted"] or coverage["errors"]):
         limitations.append(f"JADX reported {coverage['total']} top-level classes, {coverage['omitted']} omitted classes and {coverage['errors']} decompiler errors.")
-    if len(references) == 300 or len(code_findings) == 30:
-        limitations.append("Android code-evidence output is limited to 300 permission references and 30 code observations.")
+    if len(references) == 300:
+        limitations.append("Android permission reference output is limited to 300 entries.")
+    code_counts = Counter(finding["rule_id"] for finding in code_findings)
+    if MAX_CODE_FINDINGS_PER_RULE in code_counts.values():
+        limitations.append(f"Recovered code observations are limited to {MAX_CODE_FINDINGS_PER_RULE} examples per rule.")
     log("Report generation", f"Preparing the APK report with {len(findings)} observations.")
     return redact_analysis({
         "schema_version": 1, "analysis_kind": "apk", "mode": "local", "complete": bool(classes),
@@ -353,8 +385,9 @@ def analyze_apk(raw, filename, log, started=None, *, cancel=None) -> dict:
         "tools": {"Android manifest reader": "Project code", **({"REA-pinned JADX engine": JADX_VERSION} if coverage else {})},
         "evidence": {"permissions": permissions, "components": components, "settings": settings,
                      "dex_entries": dex, "native_abis": abis, "limitations": limitations,
-                     "classes": classes, "code_coverage": coverage, "permission_references": references},
+                     "classes": classes, "code_coverage": coverage, "permission_references": references,
+                     "code_rules": list(CODE_RULES)},
         "findings": findings, "local_findings": findings, "rejected_findings": [],
         "methodology": "Offline compiled manifest and DEX analysis with bounded JADX code recovery and independent rules. The APK is never installed or executed.",
         "limitations": limitations, "elapsed_seconds": round(time.monotonic() - started, 3),
-    })
+    }, sensitive_values=sensitive_values)

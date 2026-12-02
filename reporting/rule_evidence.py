@@ -3,14 +3,20 @@
 import re
 from collections import Counter
 
-from engines.apk import APK_RULES
+from engines.apk import CODE_RULES
+from security.apk_code_checks import CODE_CHECKS
 from security.redaction import redact_text
 
 
-ANDROID_CHECKS = dict(zip(APK_RULES, (
-    "Application debugging", "Cleartext traffic", "Backups", "Exported components",
-    "Deprecated digest", "WebView debugging",
-), strict=True))
+ANDROID_CHECKS = {
+    "APK001": "Application debugging",
+    "APK002": "Cleartext traffic",
+    "APK003": "Backups",
+    "APK004": "Exported components",
+    "APK005": "Deprecated digest",
+    "APK006": "WebView debugging",
+    **{rule: details.title for rule, details in CODE_CHECKS.items()},
+}
 MANIFEST_ATTRIBUTES = {"APK001": "debuggable", "APK002": "usesCleartextTraffic", "APK003": "allowBackup"}
 COVERAGE_NOTE = "Counts reflect findings in this run. Coverage describes saved evidence and may be limited by static recovery."
 
@@ -49,10 +55,14 @@ def _android_scope(evidence: dict, metadata: dict) -> dict:
     code_status = ("Recovered code checked", f"{classes:,} recovered classes") if classes else (
         "Evidence unavailable", "No saved Java-like code")
     if classes and (coverage.get("omitted") or coverage.get("errors") or any(
-        "code observations" in note for note in evidence.get("limitations", [])
+        "code observations" in note.lower() for note in evidence.get("limitations", [])
     )):
         code_status = ("Partial evidence", f"{classes:,} recovered classes. The scan recorded recovery or output limits.")
-    scope["APK005"] = scope["APK006"] = code_status
+    evaluated = set(evidence.get("code_rules", ("APK005", "APK006")))
+    for rule in CODE_RULES:
+        scope[rule] = code_status if rule in evaluated else (
+            "Not evaluated", "This saved run predates the check. Scan the APK again."
+        )
     return scope
 
 

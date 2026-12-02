@@ -113,6 +113,144 @@ machine code and lies outside this JADX recovery path.
 \href{https://docs.flutter.dev/resources/faq#how-does-flutter-run-my-code-on-android}{Flutter Android compilation}
 
 \newpage
+\badge{OCTETVELLUM / RULES AT A GLANCE}
+\section*{The 14 APK security checks}
+Remember the split. \textbf{Four manifest checks and ten code checks.}
+This page covers the first six rules. The next page covers eight more
+checks on the Java-like code recovered by JADX.
+
+\subsection*{Four checks in the Android manifest}
+
+\textbf{APK001 / App debugging.} Can a debugger inspect the main app?
+This check flags an explicit \texttt{debuggable="true"} setting.
+In a release app, the setting can make internal app data easier to inspect. \href{https://developer.android.com/privacy-and-security/risks/android-debuggable}{Android debugging guidance}
+
+\textbf{APK002 / Unencrypted traffic.} Does the APK explicitly allow
+unencrypted connections? This check looks for \path{usesCleartextTraffic="true"}.
+It skips apps that declare a network security configuration or have a known
+target SDK of 38 or higher. The result describes a setting in the APK. \href{https://developer.android.com/privacy-and-security/risks/cleartext-communications}{Android cleartext guidance}
+
+\textbf{APK003 / App backups.} Does the app allow backups?
+This check flags \texttt{allowBackup="true"}. Which data is included
+depends on Android and the app's backup settings. \href{https://developer.android.com/identity/data/autobackup}{Android backup guidance}
+
+\textbf{APK004 / Components open to other apps.} Is a component marked
+\texttt{exported="true"} without a declared permission for callers?
+A component can be a screen, service, receiver, or data provider.
+The rule skips launcher entries and providers that declare a read or write
+permission. Review what the flagged component does and who should reach it. \href{https://developer.android.com/privacy-and-security/risks/android-exported}{Android exported components}
+
+\subsection*{Two checks in recovered code}
+
+\textbf{APK005 / Old hash algorithms.} Does recovered code ask for MD5
+or SHA-1? This check looks for those names in calls to
+\path{java.security.MessageDigest.getInstance}. Review whether the hash
+protects anything important. A simple checksum and a security use have
+different consequences. \href{https://developer.android.com/privacy-and-security/risks/broken-cryptographic-algorithm}{Android cryptography risks}
+
+\textbf{APK006 / Embedded browser debugging.} A WebView is the browser
+inside the app. This check looks for an explicit call that turns on
+its debugging. Look for \texttt{setWebContentsDebuggingEnabled(true)} in the
+recovered line. Review whether release builds need that setting. \href{https://developer.android.com/reference/android/webkit/WebView#setWebContentsDebuggingEnabled(boolean)}{Android WebView API}
+
+\subsection*{How to read a finding}
+A finding shows the setting or recovered line behind it. Runtime behavior
+requires separate verification. If JADX skips classes, the code checks
+can miss matches in those classes. Requested permissions are listed
+separately as context.
+
+\newpage
+\badge{OCTETVELLUM / ADDITIONAL RECOVERED-CODE CHECKS}
+\section*{Eight more things the scanner looks for}
+
+\textbf{APK007 / HTTP in a network call.} Is a network API given a literal
+HTTP URL? The rule checks selected URL, request-builder and WebView calls.
+It hides the matched URL value and records code evidence.
+\href{https://developer.android.com/privacy-and-security/risks/cleartext-communications}{Android cleartext communications}
+
+\textbf{APK008 / Server identity check.} Does a TLS helper leave the server
+certificate check empty or always accept the hostname? Review whether the app
+uses that helper. \href{https://developer.android.com/privacy-and-security/risks/unsafe-trustmanager}{Trust manager}
+\enspace\href{https://developer.android.com/privacy-and-security/risks/unsafe-hostname}{Hostname verifier}
+
+\textbf{APK009 / Fixed encryption key.} Does code build a key from a string
+or a short byte array written directly in the APK? The scanner hides the
+matched key value in saved results.
+\href{https://developer.android.com/privacy-and-security/risks/hardcoded-cryptographic-secrets}{Android hardcoded secrets}
+
+\textbf{APK010 / Sensitive data in logs.} Does an Android log call use a
+variable with a name such as password, token, or email? The name is a
+review clue. Check what the variable contains.
+\href{https://developer.android.com/privacy-and-security/risks/log-info-disclosure}{Android log disclosure}
+
+\textbf{APK011 / SQL built with a variable.} Does a SQLite call join
+a variable directly to its SQL text? Check where the variable came from
+and whether the query uses parameters.
+\href{https://developer.android.com/privacy-and-security/risks/sql-injection}{Android SQL injection guidance}
+
+\textbf{APK012 / WebView bridge and remote page.} Does the same browser
+inside the app register a JavaScript bridge and load a remote page in
+one recovered block? Review which pages the app trusts.
+\href{https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges}{Android WebView bridges}
+
+\textbf{APK013 / Risky encryption choice.} Does the encryption code
+request DES, Triple DES, RC4, or a symmetric cipher in ECB mode?
+Review what the app uses it to protect.
+\href{https://developer.android.com/privacy-and-security/risks/broken-cryptographic-algorithm}{Android cryptographic algorithms}
+
+\textbf{APK014 / Random numbers for tokens.} Does code assign an ordinary
+random generator's output to a token-like variable? Review whether that
+value needs to be hard to guess.
+\href{https://developer.android.com/privacy-and-security/risks/weak-prng}{Android weak randomness}
+
+\textbf{How to explain the limits.} These checks use bounded patterns in recovered
+code. They can miss values built in another method or omitted by JADX. The
+report keeps up to eight examples per code rule. Older scans list newer checks
+as \textbf{Not evaluated} until you scan the APK again.
+
+\newpage
+\badge{OCTETVELLUM / READ A REAL SCAN}
+\section*{What is fixed in the pipeline?}
+
+\textbf{JADX recovers the code.} It reads DEX bytecode and tries to reconstruct
+Java-like class bodies. This step can run before any security rule checks the
+output. The 240-class limit controls how many bodies OctetVellum saves.
+
+\textbf{Python applies fixed checks.} The manifest and the recovered class bodies
+are the inputs to 14 local rules. Each rule looks for a specific declaration or
+code pattern. A match records a rule ID and its supporting evidence. These checks
+work offline and need no model. Tool versions and recovery limits can affect what
+evidence the scanner sees.
+
+\textbf{Codex can review claims.} When you opt in on the pinned Appium sample,
+Python sends selected local observations. A claim must match an existing rule ID
+and evidence ID to be accepted. AI wording can make the report easier to read.
+
+\section*{Walk through the saved Eventora scan}
+
+\begin{enumerate}
+\item \textbf{Identify the input.} Open the Eventora run and point to its
+package name and SHA-256. The hash identifies the exact APK that was scanned.
+\item \textbf{Show a permission.} The saved scan lists eight requested
+permissions, including Internet access. Say that the APK declares this request.
+Actual use depends on what the app does at runtime.
+\item \textbf{Show a finding.} The scan recorded four APK004 observations.
+Open one and point to the exported component and its missing caller
+permission declaration. Review the component's purpose and how it handles
+callers before judging the impact.
+\item \textbf{Show the scope.} The run saved 240 of 5,385 top-level classes.
+The recorded findings describe the evidence available in this run.
+\end{enumerate}
+
+\section*{Explain the coverage labels}
+\textbf{Manifest checked} means the scanner read the relevant declaration.
+\textbf{Partial evidence} means some code was recovered and limits or errors
+reduced the coverage. \textbf{Evidence unavailable} means the relevant input
+was missing. \textbf{Outside rule scope} means that check does not apply to
+the APK configuration. Zero findings means the applicable rules found no match
+in the evidence they examined.
+
+\newpage
 \badge{OCTETVELLUM / COMPARISON AND VIVA}
 \section*{How source comparison and AI fit}
 
@@ -138,17 +276,65 @@ that can be compared with another run. Optional model claims have an
 evidence-validation trail.
 
 \newpage
+\badge{OCTETVELLUM / PRESENTATION PRACTICE}
+\section*{A short presentation script}
+
+\begin{quote}
+OctetVellum reads an Android APK without running it. The manifest tells us what the
+app declares. JADX recovers Java-like code from DEX. Our 14 fixed rules check
+both sources and show the evidence behind each finding. In this Eventora scan,
+we can see requested permissions and review exported components. The PDF keeps
+the evidence and the coverage limits together.
+\end{quote}
+
+\textbf{If asked why you chose these rules.} Each check is small enough to explain
+and verify in a live demo. Four read the manifest and ten look for code patterns.
+That gives us useful coverage of settings, networking, encryption, and data handling.
+
+\textbf{If asked what you built.} JADX supplies the recovered code. OctetVellum
+validates the APK, reads the manifest, selects and records recovered code, applies
+the checks, and presents the evidence in a report. Optional AI review uses the
+same local findings as its starting point.
+
+\textbf{If asked whether a finding proves an attack.} It shows that a setting
+or code pattern was present. The real impact depends on how the app uses it
+and what happens when it runs.
+
+\section*{Future coverage}
+
+\textbf{First choice: explicit unencrypted traffic in Android network policy.}
+APK002 skips APKs that declare a Network Security Configuration. APK007 uses
+recovered code to find some HTTP calls. A separate configuration check
+could resolve the referenced XML and flag an explicit
+\path{cleartextTrafficPermitted="true"} setting. The report could show whether the
+setting is the default policy or applies to a named domain. The result would
+describe what the policy permits. Traffic observation would be a separate check.
+\href{https://developer.android.com/privacy-and-security/security-config}{Android network configuration}
+
+\textbf{How to test it.} Use three fixtures: an explicit allow, an explicit deny,
+and a missing or unreadable resource. Expect an observation on the allow, no
+match on the deny, and unavailable evidence when the XML cannot be resolved.
+This configuration check is a proposal for a future update.
+
+\textbf{After that: review backup scope.} Read the declared backup rules and
+show which kinds of app data are included or excluded. Label the observation
+as a policy review. The APK alone cannot tell us what personal data a user
+actually stored.
+\href{https://developer.android.com/identity/data/autobackup}{Android backup rules}
+
+\newpage
 \badge{OCTETVELLUM / PROJECT FILES}
 \section*{Find the relevant code}
-\begin{tabularx}{\linewidth}{@{}p{.45\linewidth}X@{}}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.45\linewidth}X@{}}
 \toprule
 File & Role\\
 \midrule
 \path{app.py}, \path{workflow.py} & Upload, job stages, mode selection, and claim validation against local observations\\
-\path{engines/apk.py} & APK validation, manifest decoding and six checks\\
-\path{engines/jadx_engine.py}, \path{engines/ExportAndroidSource.java} & Restricted DEX worker and limited class export\\
+\path{engines/apk.py} & APK validation, manifest decoding and evidence records\\
+\path{security/apk_code_checks.py} & The eight additional recovered-code rules and their reporting text\\
+\path{engines/jadx_engine.py}\newline\path{engines/ExportAndroidSource.java} & Restricted DEX worker and limited class export\\
 \path{engines/isolation.py} & Network and filesystem restrictions for the local worker\\
-\path{engines/rea_engine.py}, \path{engines/codex_engine.py} & Optional inventory and review\\
+\path{engines/rea_engine.py}\newline\path{engines/codex_engine.py} & Optional inventory and review\\
 \path{run_history.py}, \path{reporting/} & Saved results, comparison, and PDF, JSON, and code exports\\
 \bottomrule
 \end{tabularx}
@@ -165,6 +351,9 @@ Attach an authorized APK and start a local scan. Show one manifest permission,
 the saved class count, and a finding's evidence. Open the PDF overview.
 If a second scan is available, compare the results. Use a separate, eligible
 Appium run if you want to demonstrate the optional AI feature.
+
+\section*{Future work}
+Windows EXE analysis is a possible future extension. This version analyzes Android APKs.
 
 \section*{A short answer for the viva}
 \emph{Octet means eight bits, and vellum represents the readable record.

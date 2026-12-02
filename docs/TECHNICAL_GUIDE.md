@@ -8,7 +8,7 @@
 - **DEX evidence** comes from `engines/jadx_engine.py` and `engines/ExportAndroidSource.java`. They use JADX to reconstruct Java-like text in a network-isolated worker. `engines/isolation.py` configures the sandbox. The worker reads at most 16 DEX files totaling 48 MiB expanded.
 - **Code coverage** reports discovered top-level classes, bodies saved, omissions, and decompiler errors. The exporter prioritizes manifest components and the app’s namespace, then saves at most 240 bodies and 2 million characters. Manifest inspection runs separately. When JADX cannot recover code, the app can still show partial manifest results.
 
-## What the six checks observe
+## What the 14 checks observe
 
 | Rule | Evidence checked |
 | --- | --- |
@@ -18,8 +18,20 @@
 | APK004 | An explicitly exported component lacking a caller permission declaration, with launcher and provider checks |
 | APK005 | A deprecated digest API call in recovered Java-like code |
 | APK006 | A recovered call explicitly enabling WebView debugging |
+| APK007 | A literal HTTP URL passed to a supported Java URL, OkHttp request builder, or Android WebView call |
+| APK008 | An empty server certificate check or a hostname verifier that always returns true |
+| APK009 | A literal string or short byte array passed directly to a key constructor |
+| APK010 | A credential- or personal-data-like variable name used as part of an Android log message |
+| APK011 | A variable joined to SQL text in a recovered call on a typed SQLite database |
+| APK012 | Remote page loading and bridge registration on the same WebView in one recovered block |
+| APK013 | An explicit deprecated cipher or a symmetric cipher requested in ECB mode |
+| APK014 | An ordinary random generator directly assigned to a token-like variable |
 
 An observation ties to a manifest declaration or a recovered line. A declared permission records a request. Runtime grants and actual use require runtime evidence. The scanner does not verify that a reported behavior is reachable or exploitable. Native code and code omitted from recovery fall outside code-based checks.
+
+The eight additional code rules are in `security/apk_code_checks.py`. They record class-and-line evidence from bounded patterns, such as a literal or a typed call. They do not trace values between methods. Matched key literals and HTTP URLs are masked in saved recovered code and findings. Up to eight examples of each code rule are saved. Older scans show newer rules as **Not evaluated** until rescanned.
+
+[Android security guidance for each rule](../output/pdf/OctetVellum_Architecture.pdf)
 
 ## Optional review
 

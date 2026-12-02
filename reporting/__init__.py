@@ -8,6 +8,7 @@ import json
 from project_identity import APP_NAME, display_tools
 from reporting.rule_evidence import COVERAGE_NOTE, finding_excerpt, rule_coverage
 from security import redact_analysis
+from security.apk_code_checks import CODE_CHECKS
 
 
 ANDROID_PERMISSION_MEANINGS = {
@@ -32,6 +33,7 @@ PLAIN_FINDINGS = {
     "APK003": "The app allows Android to back up its data. The backup rules control which data is included.",
     "APK005": "The recovered code calls an older method for producing a fingerprint of data. Check whether it protects anything sensitive.",
     "APK006": "The recovered code turns on debugging for embedded web pages. Check whether this setting is needed in the release.",
+    **{rule: details.explanation for rule, details in CODE_CHECKS.items()},
 }
 
 PLAIN_TITLES = {
@@ -41,6 +43,7 @@ PLAIN_TITLES = {
     "APK004": "Some app parts accept calls from other apps",
     "APK005": "Older method used to check data",
     "APK006": "Web page debugging enabled",
+    **{rule: details.title for rule, details in CODE_CHECKS.items()},
 }
 
 SEVERITY_RANK = {level: rank for rank, level in enumerate(("critical", "high", "medium", "low", "info"))}

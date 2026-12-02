@@ -40,6 +40,8 @@ For a classroom demo, use an authorized APK. The repo excludes APK binaries. Pub
 
 ## How analysis works
 
+The 14 local rules check four manifest settings and ten patterns in recovered code. Review [all 14 rules and their Android references](output/pdf/OctetVellum_Architecture.pdf) in the architecture guide. Re-scan earlier APKs to evaluate the eight new code rules.
+
 ```mermaid
 flowchart TB
     A["Attach authorized APK"] --> B["Validate APK and record SHA-256"]
