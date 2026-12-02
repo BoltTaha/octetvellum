@@ -7,7 +7,7 @@ import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-MAX_BINARY_BYTES = 20 * 1024 * 1024
+MAX_BINARY_BYTES = 32 * 1024 * 1024
 MAX_SECTIONS = 4096
 MAX_SYMBOLS = 4096
 MAX_NAME_BYTES = 512
@@ -76,7 +76,7 @@ def inspect_binary(path):
 
 def inspect_binary_data(data, filename):
     if not 0 < len(data) <= MAX_BINARY_BYTES:
-        raise BinaryValidationError("The file must be nonempty and at most 20 MiB")
+        raise BinaryValidationError(f"The file must be nonempty and at most {MAX_BINARY_BYTES // (1024 ** 2)} MiB")
     binary_format = detect_format(data)
     metadata = _parse_pe(data) if binary_format == "PE" else _parse_elf(data)
     return {"filename": Path(filename).name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),

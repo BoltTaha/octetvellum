@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore, Event
 
 from engines.apk import APK_RULES, ApkError, analyze_apk
-from engines.binary import BinaryValidationError, inspect_binary, read_binary
+from engines.binary import MAX_BINARY_BYTES, BinaryValidationError, inspect_binary, read_binary
 from engines.codex_engine import CodexError, codex_status, investigate, write_report_explanations
 from engines.ghidra_engine import GhidraError, analyze_binary, ghidra_status
 from engines.jadx_engine import jadx_status
@@ -26,7 +26,7 @@ from security import redact_analysis, run_rules, validate_ai_findings
 from security.redaction import known_sensitive_values
 
 ROOT = Path(__file__).resolve().parent
-MAX_FILE_SIZE = 10 * 1024 * 1024
+MAX_FILE_SIZE = MAX_BINARY_BYTES
 MAX_APK_SIZE = 64 * 1024 * 1024
 ANDROID_DEMO_SHA256 = "a9eecf37b26cd084855c530db81c2bb1b91f4c1b095a04f47aa7c20e2791f686"
 _LIMITER = BoundedSemaphore(1)

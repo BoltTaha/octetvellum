@@ -72,7 +72,11 @@ def test_dashboard_runs_real_local_analysis_from_upload():
     sample = ROOT / "samples/bin/vulnerable.exe"
     if not sample.is_file():
         pytest.skip("Build the MinGW classroom fixture with ./samples/build.sh mingw.")
-    app, result = analyze_upload(sample.name, sample.read_bytes())
+    # Pad the classroom PE past both previous limits without changing its code.
+    upload_size = 24 * 1024 * 1024
+    content = sample.read_bytes().ljust(upload_size, b"\0")
+    app, result = analyze_upload(sample.name, content)
+    assert result["metadata"]["size"] == upload_size
     assert {item["rule_id"] for item in result["findings"]} == {f"R{number:03d}" for number in range(1, 7)}
     assert any(fn["pseudocode"] and fn["instructions"] for fn in result["evidence"]["functions"])
     next(button for button in app.button if button.label == "Open evidence explorer").click().run()

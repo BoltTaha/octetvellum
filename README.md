@@ -12,7 +12,7 @@ OctetVellum inspects authorized Windows executables and Android packages without
 
 | Input or view | Evidence available |
 | --- | --- |
-| **Windows EXE** · up to 10 MiB | PE headers, imports, mitigations, requested execution level when declared, and recovered functions, assembly, strings, and cross-references. |
+| **Windows EXE** · up to 32 MiB | PE headers, imports, mitigations, requested execution level when declared, and recovered functions, assembly, strings, and cross-references. |
 | **Android APK** · up to 64 MiB | Manifest permissions and components, reconstructed Java-like classes, and recovered permission references with class and line locations. |
 | **Vulnerability Dashboard** | Findings with severity, confidence, the rule condition, and a short evidence excerpt when available. Open the recovered function or class for context, or use **Rule coverage** to see the evidence available for each check. |
 | **Saved Runs and Comparison** | Search by filename or SHA-256, reopen a result, and compare findings across runs without repeating analysis. |
