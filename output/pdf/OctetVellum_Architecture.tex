@@ -1,621 +1,143 @@
-\documentclass[12pt,a4paper]{article}
+\documentclass[11pt,a4paper]{article}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
-\usepackage[a4paper,top=22mm,bottom=22mm,left=21mm,right=21mm,headheight=15pt]{geometry}
-\usepackage{microtype,xcolor,booktabs,tabularx,enumitem,fancyhdr,titlesec,tikz,tcolorbox}
+\usepackage{lmodern,microtype,xcolor,booktabs,tabularx,tikz}
+\usepackage[a4paper,margin=22mm]{geometry}
+\usepackage[colorlinks=true,urlcolor=teal,linkcolor=teal]{hyperref}
 \usetikzlibrary{arrows.meta,positioning}
-\usepackage{hyperref}
-\definecolor{Ink}{HTML}{232B32}
-\definecolor{Muted}{HTML}{52606C}
-\definecolor{Accent}{HTML}{9A4D2C}
-\definecolor{Wash}{HTML}{F8F2EB}
-\definecolor{Line}{HTML}{DFD2C7}
-\definecolor{Teal}{HTML}{235C58}
-\hypersetup{colorlinks=true,linkcolor=Teal,urlcolor=Teal,
-  pdftitle={OctetVellum: From Upload to Evidence},
-  pdfsubject={A standalone architecture walkthrough}}
-\renewcommand{\familydefault}{\sfdefault}
+\definecolor{Ink}{HTML}{302D28}
+\definecolor{Terra}{HTML}{9A4D2C}
+\definecolor{Cream}{HTML}{F8F2EB}
 \color{Ink}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{6pt plus 1pt}
-\setlength{\emergencystretch}{2em}
-\setlist{leftmargin=*,itemsep=4pt,topsep=2pt}
-\renewcommand{\arraystretch}{1.22}
-\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
-\pagestyle{fancy}
-\fancyhf{}
-\fancyhead[L]{\small\bfseries\color{Accent} OCTETVELLUM}
-\fancyhead[R]{\small\color{Muted} Architecture walkthrough}
-\fancyfoot[L]{\small\color{Muted} From upload to evidence}
-\fancyfoot[R]{\small\color{Muted}\thepage}
-\renewcommand{\headrulewidth}{0pt}
-\titleformat{\section}{\color{Ink}\Large\bfseries}{\color{Accent}\thesection}{.65em}{}
-\titleformat{\subsection}{\color{Teal}\large\bfseries}{}{0pt}{}
-\titlespacing*{\section}{0pt}{0pt}{7pt}
-\titlespacing*{\subsection}{0pt}{10pt}{2pt}
-\newcommand{\file}[1]{\path{#1}}
-\newcommand{\point}[2]{\textbf{#1}\enspace #2\par}
-\newtcolorbox{takeaway}{colback=Wash,colframe=Line,boxrule=.6pt,arc=1.5mm,
-  left=3mm,right=3mm,top=2mm,bottom=2mm,before skip=8pt,after skip=9pt}
-\tikzset{
-  card/.style={draw=Line,fill=Wash,rounded corners=2pt,align=center,
-    minimum height=9mm,text=Ink,font=\small\bfseries,inner xsep=6pt,inner ysep=4pt},
-  route/.style={-{Latex[length=2mm]},draw=Accent,semithick}
-}
+\setlength{\parskip}{7pt}
+\renewcommand{\familydefault}{\sfdefault}
+\newcommand{\badge}[1]{\textcolor{Terra}{\textbf{#1}}\par}
+\tikzset{box/.style={draw=Terra!55,fill=Cream,rounded corners=2pt,
+  text width=37mm,minimum height=13mm,align=center,font=\small},
+  route/.style={-{Latex[length=2mm]},draw=Terra,semithick}}
 
 \begin{document}
-\thispagestyle{empty}
-\vspace*{8mm}
-{\color{Accent}\bfseries\large OCTETVELLUM\par}
-\vspace{3mm}
-{\fontsize{34}{38}\selectfont\bfseries From Upload\\ to Evidence\par}
-\vspace{3mm}
-{\large\color{Muted} A step-by-step architecture guide for your viva\par}
-\vspace{6mm}
-{\color{Line}\rule{\linewidth}{1pt}}\par
-\vspace{2mm}
-Imagine you are at the lab with two files. One is a Windows executable from your
-classroom project. The other is an Android app package. You want to explain what
-each file contains and point to evidence for a security finding. You put the file
-into OctetVellum. What happens between that click and the PDF report?
+\badge{OCTETVELLUM / ANDROID ANALYSIS}
+{\Huge\bfseries From APK to evidence\par}
+A presentation guide for the APK-only release.
 
-This guide follows both files through the actual project. Read it in order once.
-Before your presentation, revisit the final page for the short explanation and viva questions.
-
-\begin{takeaway}
-\textbf{The whole project in one sentence}\par
-OctetVellum reads a file without executing it, uses Ghidra or JADX to reconstruct
-parts of its code, checks the recovered evidence with Python rules, and saves an
-explainable report. Selected classroom files can also go through an optional AI review.
-\end{takeaway}
-
-\vspace{1mm}
-\subsection*{Reading map}
-\begin{tabularx}{\linewidth}{@{}rY@{}}
-\textcolor{Accent}{\pageref{sec:upload}} & \hyperref[sec:upload]{Upload, file identity, and the isolated worker}\\
-\textcolor{Accent}{\pageref{sec:exe}} & \hyperref[sec:exe]{Windows EXE analysis with Ghidra}\\
-\textcolor{Accent}{\pageref{sec:decompiler}} & \hyperref[sec:decompiler]{Inside Ghidra's decompiler, with a small example}\\
-\textcolor{Accent}{\pageref{sec:apk}} & \hyperref[sec:apk]{Android APK analysis with JADX}\\
-\textcolor{Accent}{\pageref{sec:rules}} & \hyperref[sec:rules]{From recovered evidence to security findings}\\
-\textcolor{Accent}{\pageref{sec:apk-rules}} & \hyperref[sec:apk-rules]{Android APK checks and how to interpret findings}\\
-\textcolor{Accent}{\pageref{sec:providers}} & \hyperref[sec:providers]{How OctetVellum and REA choose a provider}\\
-\textcolor{Accent}{\pageref{sec:ai}} & \hyperref[sec:ai]{Standalone REA and consented Codex review}\\
-\textcolor{Accent}{\pageref{sec:save}} & \hyperref[sec:save]{The dashboard, saved runs, and reports}\\
-\textcolor{Accent}{\pageref{sec:map}} & \hyperref[sec:map]{Code map and recorded classroom results}\\
-\textcolor{Accent}{\pageref{sec:viva}} & \hyperref[sec:viva]{Viva recap and further reading}
-\end{tabularx}
-\vfill
-{\small\color{Muted} Windows EXE and Android APK \quad\textbullet\quad Static analysis \quad\textbullet\quad Classroom fixtures}
-
-\newpage
-\section{You upload a file}\label{sec:upload}
-After setup, you run \file{./run.sh} from the project folder and open the local
-dashboard at \href{http://127.0.0.1:8501}{127.0.0.1:8501}. In \textbf{New Analysis},
-the dashboard asks you to confirm that you are authorized to inspect the file.
-A local run starts once you click \textbf{Start analysis}. Cloud review has its
-own eligibility and consent checks, covered on page~\pageref{sec:ai}.
+\section*{What happens after I attach the file?}
+Attach an Android APK you have permission to inspect. Select \textbf{Start analysis}.
+OctetVellum reads the file on your computer, collects evidence, and produces a
+security report. The file is never installed or started.
 
 \begin{center}
-\begin{tikzpicture}[node distance=6mm and 9mm]
-\node[card] (ui) {Upload in Streamlit};
-\node[card,below=of ui] (check) {Validate and fingerprint};
-\node[card,below left=of check,xshift=-5mm] (pe) {EXE\\PE reader + Ghidra};
-\node[card,below right=of check,xshift=5mm] (apk) {APK\\Manifest reader + JADX};
-\node[card,below=28mm of check] (rules) {Recovered evidence + Python checks};
-\node[card,below=of rules] (out) {Dashboard, history, reports};
-\draw[route] (ui) -- (check);
-\draw[route] (check.south west) -| (pe.north);
-\draw[route] (check.south east) -| (apk.north);
-\draw[route] (pe.south) |- (rules.west);
-\draw[route] (apk.south) |- (rules.east);
-\draw[route] (rules) -- (out);
+\begin{tikzpicture}
+\node[box] (upload) at (0,0) {APK upload\\Validate + SHA-256};
+\node[box] (manifest) at (-3,-1.7) {Android manifest\\Permissions and components};
+\node[box] (dex) at (3,-1.7) {DEX and JADX\\Recovered Android classes};
+\node[box] (rules) at (0,-3.5) {Python rules\\Findings and evidence};
+\node[box] (save) at (0,-5.4) {Local history\\PDF, JSON, and code ZIP};
+\node[box] (ai) at (4.45,-4.65) {Optional Appium review\\REA, Codex, and validation};
+\draw[route] (upload.south west) -| (manifest.north);
+\draw[route] (upload.south east) -| (dex.north);
+\draw[route] (manifest.south) |- (rules.west);
+\draw[route] (dex.south) |- (rules.east);
+\draw[route] (rules) -- (save);
+\draw[route,dashed] (rules.east) -| (ai.north);
+\draw[route,dashed] (ai.south) |- (save.east);
 \end{tikzpicture}
 \end{center}
+
+\textbf{What permissions mean.} A manifest permission records a request. A code
+reference shows where that permission appears in a recovered class. Runtime
+grants and actual use depend on Android and how the app runs.
+
+\textbf{What findings mean.} The report links an observation to a manifest setting
+or recovered line. That evidence can justify a review of the app. Runtime
+reachability and impact still need separate verification.
+
+\newpage
+\badge{OCTETVELLUM / LOCAL PIPELINE}
+\section*{How OctetVellum opens and decompiles an APK}
 
 \begin{enumerate}
-\item \textbf{Check the input.} The UI accepts EXE files up to 10 MiB and APK
-files up to 64 MiB. The workflow checks the actual file structure. An EXE needs
-valid PE executable data. An APK needs a supported ZIP structure and Android manifest.
-\item \textbf{Identify the bytes.} SHA-256 produces a fingerprint from the file
-contents. OctetVellum uses it to identify earlier runs of the same file and to
-check whether a classroom fixture is eligible for REA and cloud review.
-\item \textbf{Stage and analyze.} The Streamlit dashboard launches a background job and
-stages the upload in a private temporary directory. Local tool workers get
-read-only input and run with network isolation, timeouts, and output limits.
-The uploaded program stays data throughout the analysis.
-\item \textbf{Follow the job.} The dashboard shows elapsed time and processing
-messages under \textbf{Live Analysis}. You can cancel an active analysis.
+\item \textbf{Validate the upload.} The app accepts an APK up to 64 MiB.
+Python records a SHA-256 fingerprint and reads a bounded ZIP archive with
+one supported Android manifest.
+\item \textbf{Read the built Android manifest.} Python decodes the compiled
+XML and records the package name, permissions, activities, services,
+receivers, providers, and settings. It also identifies standard DEX entries
+and the architectures of native libraries packaged in the archive.
+\item \textbf{Recover DEX classes.} The worker extracts up to 16 DEX files and
+48 MiB of expanded bytecode. JADX reconstructs Java-like class methods and
+control flow. A Java exporter saves selected bodies as structured records.
+The worker uses read-only input, network isolation, and resource limits.
+\item \textbf{Apply local checks.} Python checks settings for debugging,
+cleartext traffic, backup, and exported components. It also checks
+recovered code for deprecated digest references and enabled WebView
+debugging. Manifest evidence remains useful if code recovery fails.
+\item \textbf{Save and explain.} The dashboard shows permissions, components,
+recovered code, and findings. Reports open with a plain-English overview.
+SQLite stores redacted scan results, so reopening a run can skip analysis.
 \end{enumerate}
 
-\begin{takeaway}
-\textbf{How to explain static analysis}\par
-The tools read the bytes and infer structure and behavior from the file. Runtime
-events, such as a permission grant or an executed branch, require different evidence.
-\end{takeaway}
+\section*{Why both APKs showed 240 classes}
+The Java exporter prioritizes manifest components, then the app package and
+related namespaces. It saves up to 240 class bodies and 2 million characters.
+A single body is limited to 72,000 characters. Blank bodies, recovery errors,
+and output limits can all contribute to omissions.
 
-\newpage
-\section{The Windows file enters Ghidra}\label{sec:exe}
-You start with the classroom EXE. Windows executables normally use the
-\textbf{Portable Executable} format, or PE. The Python reader examines the headers
-and sections first. These headers describe properties such as the CPU architecture,
-entry point, imported libraries and functions, and selected hardening flags.
-An embedded application manifest can also declare the requested execution level.
-
-\begin{center}
-\begin{tikzpicture}[node distance=5mm]
-\node[card] (bytes) {Machine bytes};
-\node[card,right=of bytes] (asm) {Assembly};
-\node[card,right=of asm] (flow) {Control and\\data flow};
-\node[card,right=of flow] (pseudo) {C-like\\pseudocode};
-\draw[route] (bytes) -- (asm);
-\draw[route] (asm) -- (flow);
-\draw[route] (flow) -- (pseudo);
-\end{tikzpicture}
-\end{center}
-
-\subsection*{What Ghidra actually does}
-\begin{enumerate}
-\item \textbf{Load.} Ghidra Headless imports the file and maps its sections into
-the program's address space. Headless mode runs the analysis without opening the desktop GUI.
-\item \textbf{Disassemble.} Ghidra decodes supported machine instructions into
-assembly. An assembly listing shows operations at specific addresses. An address
-is a location in the analyzed program, which helps you find the same evidence again.
-\item \textbf{Analyze flow.} Ghidra builds information about functions, calls,
-branches, and references. A basic block is a straight-line group of instructions.
-Links between blocks show where execution could go. Ghidra uses an internal
-representation called \textit{p-code} to describe instruction behavior and help
-reason about how values move through the code.
-\item \textbf{Decompile.} The decompiler organizes that information into C-like
-pseudocode. It can recover an apparent condition or loop, but variable names and
-types may be inferred. Optimization, stripped symbols, and unresolved indirect
-calls can make parts of the result incomplete.
-\end{enumerate}
-
-\subsection*{What OctetVellum collects}
-Its Java script \file{ghidra_scripts/ExportOctetVellumEvidence.java} asks Ghidra
-for bounded sets of functions, pseudocode, instructions, call sites, cross-references,
-control-flow blocks, and strings. A cross-reference tells you where one location
-refers to another. The script exports these as structured JSON. The Python
-workflow combines that evidence with the PE properties and runs its own rules.
-The exporter caps recovery at 180 functions and 1,500 strings, with additional
-per-function limits and coverage notes.
-
-\begin{takeaway}
-\textbf{What you can show on screen}\par
-Open a finding's recovered function. Assembly gives you the individual instructions.
-Pseudocode helps you explain the apparent logic. For example, a comparison and
-a conditional jump may appear as a single \texttt{if} statement. The cross-reference ties the
-observation to a location the examiner can inspect.
-\end{takeaway}
-
-\newpage
-\section{Inside Ghidra's decompiler}\label{sec:decompiler}
-Imagine you know where one small function starts, but all you have are its
-compiled bytes. The decompiler takes that entry address and tries to recover
-an equivalent readable description. Here is what it does for a function.
-
-\begin{enumerate}
-\item \textbf{Decode instructions with SLEIGH.} Ghidra's processor definitions
-describe how instruction bytes turn into assembly text and what each instruction
-does. Ghidra expresses those effects as \textit{p-code}, an intermediate language.
-P-code can express actions such as reading a value, comparing values, or branching.
-\item \textbf{Build the control-flow graph.} Ghidra groups operations into
-basic blocks and connects each block to its possible successors. This captures
-the choices made by jumps and conditional branches.
-\item \textbf{Track which value each operation uses.} In static single assignment
-form (SSA), each assignment gets a distinct internal name. If two paths
-assign different values and meet later, the analysis records which incoming
-value belongs to each path. This helps Ghidra connect uses to definitions.
-\item \textbf{Simplify and infer.} The decompiler rewrites low-level expressions,
-propagates known values and types where it can, and uses available function
-signatures and calling conventions to infer arguments and return values.
-\item \textbf{Recover structure and print pseudocode.} It looks for familiar
-shapes such as conditions and loops, assigns readable variable names when
-possible, and produces C-like text.
-\end{enumerate}
-
-\subsection*{A small example to follow}
-Suppose decoded instructions compare an input to 3. One path puts 12 into the
-result and the other puts 8 into it. Both paths then return the result.
-
-\begin{takeaway}
-\textbf{One possible reconstruction}\par
-\texttt{if (value > 3) return 12;}\par
-\texttt{return 8;}
-\end{takeaway}
-
-This example illustrates the reasoning. Real output can take different forms
-depending on the compiler and the recovered types. An optimized build may
-express the same choice without a branch.
-
-\subsection*{Where our project connects}
-\file{engines/ghidra_engine.py} starts Ghidra Headless and runs the export script
-after import and auto-analysis. The Java script calls Ghidra's
-\file{DecompInterface.decompileFunction}, takes the C-like output when available,
-and saves it alongside assembly and references. P-code and SSA describe internal
-steps. The report carries the evidence the exporter collects, with recovery limits.
-
-\newpage
-\section{The Android file takes the JADX path}\label{sec:apk}
-Next, you upload the classroom APK. An APK is a package with several kinds of
-material inside it. OctetVellum reads the Android manifest and the available DEX
-entries through separate paths before joining their evidence.
-
-\begin{center}
-\begin{tikzpicture}[node distance=7mm and 10mm]
-\node[card] (apk) {Android APK};
-\node[card,below left=of apk,xshift=-9mm] (manifest) {Compiled manifest\\Python parser};
-\node[card,below right=of apk,xshift=9mm] (dex) {DEX bytecode\\JADX engine};
-\node[card,below=27mm of apk] (join) {Permissions, components, and recovered classes};
-\draw[route] (apk.south west) -| (manifest.north);
-\draw[route] (apk.south east) -| (dex.north);
-\draw[route] (manifest.south) |- (join.west);
-\draw[route] (dex.south) |- (join.east);
-\end{tikzpicture}
-\end{center}
-
-\subsection*{The manifest gives declarations}
-The parser decodes binary \file{AndroidManifest.xml}. It reads permission
-declarations, application settings, and components such as activities, services,
-receivers, and providers. An exported component is declared for exposure outside
-the app, subject to Android's rules and applicable permissions.
-
-\subsection*{DEX gives code to reconstruct}
-DEX is the bytecode format commonly shipped for Android app code. The workflow
-runs a pinned JADX engine through the Java exporter
-\file{engines/ExportAndroidSource.java} in the isolated worker. JADX reads the DEX
-instructions and reconstructs Java-like classes and methods. The exporter
-prioritizes application components, caps the output at 240 classes and 2 million
-characters, and reports omissions. Python looks for explicit permission
-references in that output and links matching manifest components to classes.
-The worker can inspect up to 16 DEX entries, with a combined expanded DEX
-size limit of 48 MiB.
-
-\begin{takeaway}
-\textbf{Three meanings of permission evidence}\par
-\textbf{Declared} means the manifest lists it. \textbf{Referenced} means the
-recovered code contains a recognizable permission reference, sometimes beside a
-permission-related API call. \textbf{Granted at runtime} depends on Android and
-device state. This project supplies evidence for the first two.
-\end{takeaway}
-
-If code recovery is unavailable, a run can still provide partial manifest
-evidence. Bundled native libraries and dynamically loaded code are outside the
-APK code-recovery workflow. Obfuscation and incomplete recovery can hide relevant
-classes and references.
-
-\newpage
-\section{Windows EXE security checks}\label{sec:rules}
-At this point, both tools have produced evidence. OctetVellum's Python code now
-asks what that evidence supports. Suppose the Windows sample contains a
-credential-like string. A reference from authentication logic and an associated
-comparison give the rule more context for its conclusion. The report can show
-that relationship with the literal redacted.
-
-{\small
-\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\begin{tabularx}{\linewidth}{Xrrr}
 \toprule
-\textbf{Rule} & \textbf{What the scanner sees} & \textbf{What to review}\\
+Saved classroom scan & Top-level classes & Saved & Omitted\\
 \midrule
-\texttt{R001} & \textbf{Hardcoded credentials.} Code that appears to handle authentication references a credential-labeled value. A comparison call can strengthen the finding. & Review whether the value is a live credential. Store real credentials securely and rotate any exposed value.\\
-\texttt{R002} & \textbf{Unsafe memory handling.} A call has no destination-size parameter. Recovered argument and buffer information can strengthen the finding. & Check input length and buffer capacity, including checks done by calling functions.\\
-\texttt{R003} & \textbf{Weak cryptography.} A resolved call uses a deprecated algorithm in code whose name suggests a security purpose. & Check what the algorithm protects and choose an appropriate modern replacement.\\
-\texttt{R004} & \textbf{Insecure randomness.} A resolved call uses an ordinary random generator in code that appears to create a security-sensitive value. & Use an operating-system cryptographic generator for secrets and values that must be unpredictable.\\
-\texttt{R005} & \textbf{Missing build protections.} The applicable PE metadata shows a missing hardening feature. & Verify compiler and linker settings. The operating system and loader also affect the protections in force.\\
-\texttt{R006} & \textbf{Embedded sensitive data.} Code references a labeled value that could contain sensitive information. The value is redacted. & Check what the value represents and remove sensitive data from the build if found.\\
-\texttt{R007} & \textbf{Writable and executable section.} A nonempty PE section has both write and execute flags. & Review linker section permissions and separate writable data from executable code where possible.\\
-\bottomrule
-\end{tabularx}
-}
-
-\textbf{Build protections checked.} For Windows PE files, the scanner reports
-DEP/NX compatibility, ASLR compatibility, high-entropy address randomization
-on 64-bit files, Control Flow Guard, and SafeSEH where its x86 metadata applies.
-The available states are \textit{present}, \textit{missing}, and \textit{unavailable}.
-
-\subsection*{How to read rule coverage}
-The dashboard and security PDF show how many findings each rule produced and
-what evidence was available. A zero count on a check with partial or unavailable
-evidence leaves that part of the program unassessed. A separate dependency
-inventory with verified versions would help match applicable CVE advisories.
-
-\newpage
-\section{Android APK security checks}\label{sec:apk-rules}
-Four rules read Android manifest declarations. Two rules inspect statements in
-the recovered Java-like code. Evidence points to a named setting, component, or
-reconstructed class and line.
-
-{\small
-\begin{tabularx}{\linewidth}{@{}lYY@{}}
-\toprule
-\textbf{Rule} & \textbf{What the scanner sees} & \textbf{What to review}\\
-\midrule
-\texttt{APK001} & \textbf{App debugging.} The manifest explicitly sets \texttt{debuggable} to \texttt{true}. & Check whether the package is a release build. Disable debugging in release builds.\\
-\texttt{APK002} & \textbf{Cleartext traffic.} The manifest explicitly allows cleartext in the cases handled by this rule. & Prefer HTTPS. Review any network security configuration and how the app sends data.\\
-\texttt{APK003} & \textbf{Backups enabled.} The manifest explicitly allows Android backups. & Review the backup rules and keep sensitive records out of backups where appropriate.\\
-\texttt{APK004} & \textbf{Exported component.} The manifest exposes a component without a declared permission in the cases covered. The rule excludes launcher entries and providers with a declared read or write permission. & Check who needs to call the component and whether it enforces the right access checks.\\
-\texttt{APK005} & \textbf{Deprecated digest.} A reconstructed statement refers to MD5 or SHA-1 through \texttt{MessageDigest}. & Check whether the digest protects sensitive data. Ordinary checksums and security checks can have different requirements.\\
-\texttt{APK006} & \textbf{WebView debugging.} A reconstructed statement explicitly enables debugging for the app's embedded browser. & Review the build and code path. Restrict debugging to development builds.\\
-\bottomrule
-\end{tabularx}
-}
-
-\subsection*{How a finding is presented}
-\begin{itemize}
-\item \textbf{Evidence} identifies the observed setting, reference, or code location.
-\item \textbf{Severity} describes the potential seriousness. \textbf{Confidence}
-describes how strongly the available evidence supports the finding.
-The rules assign confidence. A manifest declaration can have high confidence
-because the setting is explicit, while a reconstructed call may need more context.
-\item \textbf{Classification} records an evidence-supported observation,
-a potential vulnerability, or a case that requires manual review, as applicable.
-\item \textbf{Priority} is a classroom score from 0 to 100. It weighs severity
-(35\%), confidence (25\%), evidence strength (25\%), and potential impact (15\%).
-\end{itemize}
-
-\begin{takeaway}
-\textbf{What to say if asked whether a finding proves a vulnerability}\par
-The finding explains exactly what the static evidence supports and gives a
-remediation or review direction. Confirming real-world impact needs additional
-evidence about reachability, deployment, and runtime behavior.
-\end{takeaway}
-
-\newpage
-\section{Who chooses Ghidra, Hopper, or JADX?}\label{sec:providers}
-A \textbf{provider} is a backend that carries out a specific analysis request.
-Ghidra and Hopper are examples of native-code backends REA can work with.
-OctetVellum's current integration chooses its routes explicitly.
-
-\subsection*{What happens in OctetVellum}
-When you upload a file, the app takes the EXE or APK route and validates the file
-structure on that route. Local analysis calls its own worker directly. For
-eligible files, the optional REA inventory follows the matching route below.
-
-\begin{tabularx}{\linewidth}{@{}lYY@{}}
-\toprule
-\textbf{Input} & \textbf{Local analysis} & \textbf{Optional REA inventory}\\
-\midrule
-Windows EXE & Python reads PE metadata and launches Ghidra Headless.
-& The broker calls \file{open_binary} with \file{provider_id} set to \texttt{ghidra},
-then calls \file{list_procedures}.\\
-Android APK & Python reads the manifest and uses JADX to recover
-classes from DEX bytecode. & The broker calls \file{inspect_android_package}.
-REA uses its JADX path and the broker returns a verified class count.\\
+Eventora Planner & 5,385 & 240 & 5,145\\
+FastTrack & 3,808 & 240 & 3,568\\
 \bottomrule
 \end{tabularx}
 
-Codex sees one project-owned inventory tool, \file{sample_static_inventory}.
-It calls that tool for the staged file. The broker determines which REA request
-to make. Hopper is an upstream provider outside the current OctetVellum configuration.
-
-\subsection*{How REA's native auto-selection works in general}
-\begin{enumerate}
-\item \textbf{Check candidates.} REA distinguishes whether an engine is
-available on the host from whether it supports the target. An installed tool
-may still be an unsuitable option for a particular binary.
-\item \textbf{Resolve the choice.} In automatic mode, REA selects the provider
-when exactly one available provider supports the target. If multiple providers
-qualify, REA reports ambiguity and expects an explicit choice. If none qualify,
-it returns the selection failure and its reasons.
-\item \textbf{Bind the session.} An explicit provider request, such as the one
-OctetVellum sends for EXEs, selects that backend if it meets the checks. The
-session keeps the selected route until it is explicitly changed or closed.
-\end{enumerate}
-
-\begin{takeaway}
-\textbf{What to say if your examiner asks about Hopper}\par
-\textquotedblleft OctetVellum explicitly asks REA for Ghidra on the Windows inventory
-route. Android uses REA's JADX path. REA supports other providers, including Hopper,
-through its general provider-selection mechanism.\textquotedblright
-\end{takeaway}
+The counts refer to class bodies in the export. The manifest is a separate
+source of evidence. Flutter release Dart code is compiled into native
+machine code and lies outside this JADX recovery path.
+\href{https://docs.flutter.dev/resources/faq#how-does-flutter-run-my-code-on-android}{Flutter Android compilation}
 
 \newpage
-\section{What changes when you use AI review}\label{sec:ai}
-Your local results already exist. For selected classroom files, you can now add
-an independent inventory check through \textbf{Reverse Engineer Anything} (REA)
-or start an optional \textbf{Codex} review.
+\badge{OCTETVELLUM / COMPARISON AND VIVA}
+\section*{How source comparison and AI fit}
 
-\begin{center}
-\begin{tikzpicture}[node distance=6mm and 14mm]
-\node[card] (local) {Local rule evidence};
-\node[card,below=of local] (gate) {Check file hash and cloud consent};
-\node[card,below=of gate] (ai) {Codex review};
-\node[card,right=of ai] (rea) {Local REA\\inventory broker};
-\node[card,below=of ai] (verify) {Independent claim validation};
-\node[card,below left=of verify,xshift=-3mm] (yes) {Supported findings};
-\node[card,below right=of verify,xshift=3mm] (no) {Unsupported claims};
-\draw[route] (local) -- (gate);
-\draw[route] (gate) -- (ai);
-\draw[route,<->] (ai) -- (rea);
-\draw[route] (ai) -- (verify);
-\draw[route] (verify.south west) -| (yes.north);
-\draw[route] (verify.south east) -| (no.north);
-\end{tikzpicture}
-\end{center}
+\textbf{Eventora source comparison.} Select an Eventora scan in
+\textbf{Comparison}. The bundled source snapshot lists the expected
+app identity, manifest declarations, and selected asset hashes. Supply
+the matching APK to compare asset content. Its SHA-256 must match the
+scan. A match is evidence for the item checked. Build provenance for
+an exact Git commit needs a separate record.
 
-\point{REA inventories the staged fixture.}{OctetVellum exposes one read-only
-inventory operation through Model Context Protocol (MCP). The broker already
-knows the selected file and accepts an argument-free request. The Ghidra
-provider returns bounded procedure information for EXEs. The Android provider
-returns a verified class count. Standalone REA checks the inventory locally
-without using a model.}
+\textbf{Optional classroom AI.} The pinned Appium ApiDemos APK can be
+reviewed with consent. Codex CLI gets selected local summaries and evidence IDs.
+It can call one read-only local REA inventory tool that returns a verified
+class count. Python matches each proposed rule and evidence ID to a
+local observation. A separate pass can add plain-English wording.
+APK bytes and recovered Java-like code stay local.
 
-\point{Codex proposes claims.}{The app checks the classroom fixture's file hash,
-requires explicit cloud consent, and starts a fresh Codex CLI session with the
-existing ChatGPT sign-in. EXE review can send a bounded, redacted
-evidence index and recovered excerpts. For the pinned classroom APK, Codex
-receives selected local observation summaries and evidence IDs, plus the REA
-class count. The APK and its reconstructed source stay local.}
+\textbf{Why use this instead of uploading an APK to ChatGPT or Claude?}
+A chat tool with suitable analysis tools may give a similar explanation.
+OctetVellum provides an offline workflow with a recorded file hash,
+specific manifest or code evidence, explicit checks, and a saved report
+that can be compared with another run. Optional model claims have an
+evidence-validation trail.
 
-\point{Python validates the claims.}{For EXEs, it checks that cited IDs exist
-and match the evidence required by exactly one independently evaluated rule
-candidate. For the classroom APK, it requires the exact rule and evidence ID of
-a local observation supplied for review. The validator deduplicates matching
-claims and shows unsupported claims separately.}
-
-\point{Codex can explain verified findings.}{After validation, a separate Codex
-session can write plain-language explanations for up to 16 findings in an
-opted-in dashboard run. The app labels that wording and keeps the rule's
-evidence, confidence, severity, and remediation. If the explanation is
-unavailable, the report uses the built-in wording.}
-
-\begin{takeaway}
-\textbf{The division of work}\par
-Ghidra and JADX recover program evidence. REA supplies a bounded inventory.
-Codex suggests interpretations. The project's own Python code checks whether
-those interpretations are supported by the evidence.
-\end{takeaway}
-
-\newpage
-\section{You open, compare, and export the result}\label{sec:save}
-The background job finishes. You now have a structured record containing the
-file identity, evidence, findings, tool information, and limitations available
-for that run.
-
-\begin{center}
-\begin{tikzpicture}[node distance=7mm and 13mm]
-\node[card] (result) {Finished run};
-\node[card,below=of result] (db) {Local SQLite history};
-\node[card,below left=of db,xshift=-8mm] (saved) {Saved Runs\\and Comparison};
-\node[card,below right=of db,xshift=8mm] (report) {Security Report\\PDF, JSON, or code ZIP};
-\draw[route] (result) -- (db);
-\draw[route] (db.south west) -| (saved.north);
-\draw[route] (db.south east) -| (report.north);
-\end{tikzpicture}
-\end{center}
-
-\begin{tabularx}{\linewidth}{@{}lY@{}}
+\section*{Find the relevant code}
+\begin{tabularx}{\linewidth}{@{}p{.45\linewidth}X@{}}
 \toprule
-\textbf{Dashboard view} & \textbf{What you use it for}\\
+File & Role\\
 \midrule
-Live Analysis & Follow progress and view the outcome of a running job.\\
-Reverse Engineering Explorer & Open \textbf{How this EXE was checked} and inspect recovered functions, or view APK permissions and classes.\\
-Vulnerability Dashboard & Read the rule condition and a short excerpt when available, then open the linked function or class for context.\\
-Saved Runs & Find an earlier run by filename or SHA-256, then reopen its results.\\
-Comparison & Compare findings between runs and inspect AI validation outcomes when present.\\
-Security Report & Download a readable PDF, structured JSON, or recovered code.\\
+\path{app.py}, \path{workflow.py} & Upload, job stages, mode, and evidence validation\\
+\path{engines/apk.py} & APK validation, manifest decoding and six checks\\
+\path{engines/jadx_engine.py}, \path{engines/ExportAndroidSource.java} & Restricted DEX worker and limited class export\\
+\path{engines/rea_engine.py}, \path{engines/codex_engine.py} & Optional inventory and review\\
+\path{run_history.py}, \path{reporting/} & Saved results, comparison, and PDF, JSON, and code exports\\
 \bottomrule
 \end{tabularx}
 
-\subsection*{Why reopening is fast}
-The app stores terminal run details and any redacted result in a local SQLite
-database. An earlier result can open without running Ghidra, JADX, or Codex
-again. A failed or cancelled run retains its file details and status. If the
-database cannot be written, the current session can still show the available
-result. The raw upload is temporary.
-
-\subsection*{What each export is for}
-\point{Download PDF.}{Pycairo builds a readable report locally from the selected
-result. Findings can include one short line of recovered code, disassembly,
-or the observed manifest or file setting. The PDF also lists per-rule coverage.
-The button uses saved results and makes zero Codex calls.}
-\point{Download JSON.}{The structured evidence and finding records can be read
-by other tools or scripts.}
-\point{Export recovered code.}{The ZIP includes the saved C-like function bodies
-for EXEs or Java-like classes for APKs, plus a file index and coverage limits.
-Recovery and redaction determine what appears in the archive.}
-
-\newpage
-\section{Find the parts in the codebase}\label{sec:map}
-Read the two orchestration files first, then follow the branch for the format
-you want to explain.
-
-{\small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.43\linewidth}Y@{}}
-\toprule
-\textbf{Project file} & \textbf{Responsibility}\\
-\midrule
-\file{app.py} & Streamlit views, background jobs, progress, and report controls\\
-\file{workflow.py} & Validation, format routing, local checking, and optional review\\
-\file{engines/binary.py} & Read PE and ELF metadata and selected mitigations\\
-\file{engines/ghidra_engine.py} & Start isolated Ghidra Headless and load its evidence export\\
-\file{ghidra_scripts/}\newline\file{ExportOctetVellumEvidence.java} & Gather selected Ghidra evidence and serialize it as JSON\\
-\file{engines/apk.py} and\newline\file{engines/jadx_engine.py} & Decode the manifest, recover classes, and check APK evidence\\
-\file{engines/rea_engine.py} and\newline\file{engines/codex_engine.py} & Scope the local inventory and orchestrate consented AI review\\
-\file{security/} & Rule definitions, evidence validation, prioritization, and redaction\\
-\file{run_history.py} and \file{reporting/} & SQLite storage and PDF, JSON, and code ZIP exports\\
-\bottomrule
-\end{tabularx}
-}
-
-\subsection*{A real classroom walkthrough}
-\begin{tabularx}{\linewidth}{@{}lY@{}}
-\toprule
-\textbf{Saved fixture} & \textbf{Recorded result}\\
-\midrule
-\file{vulnerable.exe} & 88 recovered functions, 1,500 string entries, and eight findings.\\
-\file{corrected.exe} & 91 recovered functions and one remaining hardening observation.\\
-\file{owasp-playground.apk} & 240 recovered classes, two explicit permission references, and one finding.\\
-\bottomrule
-\end{tabularx}
-
-A separate evaluation compares local, raw AI, and validated results on nine
-labeled Windows and Linux binaries. Those measurements apply to the recorded
-fixtures. The Python workflow also supports ELF and DLL binaries and a separate
-optional PHP source analysis. The dashboard upload flow in this guide covers EXE and APK.
-
-The project setup pins Ghidra 12.2, a JADX headless bridge at 0.7.1, Temurin JDK
-25, and REA 6.10.1. Ghidra and the JADX worker use the JDK. REA uses Node.js.
-
-\begin{takeaway}
-\textbf{Demo order}\par
-Open the saved vulnerable EXE, follow a finding to its evidence, and compare it
-with the corrected build. Then open the APK and show a manifest permission beside
-a class or line reference. Finish by opening the PDF report.
-\end{takeaway}
-
-\newpage
-\section{What to say in your viva}\label{sec:viva}
-\begin{takeaway}
-\textbf{Your 30-second explanation}\par
-\textquotedblleft OctetVellum takes an authorized EXE or APK and studies it without
-launching it. For Windows, Ghidra recovers assembly and C-like pseudocode. For
-Android, our parser reads the manifest and JADX reconstructs Java-like classes.
-Python rules tie findings to evidence. We can optionally review selected classroom
-files with REA and Codex, and our own validator checks any AI claims. The results
-are saved and can be exported as PDF, JSON, or a ZIP of the recovered code.\textquotedblright
-\end{takeaway}
-
-\subsection*{Seven questions to practice}
-\point{1. What is the difference between disassembly and decompilation?}{Disassembly
-translates machine bytes into assembly instructions. Decompilation uses program
-analysis to reconstruct higher-level logic, such as conditions and loops, in a readable form.}
-
-\point{2. Why do EXEs and APKs use different engines?}{A Windows EXE contains native
-instructions in a PE file. Android app code typically ships as DEX bytecode.
-Ghidra and JADX handle these two representations.}
-
-\point{3. What did you build yourself?}{The workflow, worker integration,
-structured evidence collection, contextual checks, validation, dashboard, saved
-history, and reports. The decompilers and optional AI service are tools used by that workflow.}
-
-\point{4. Can the system work without an AI account?}{Yes. Local evidence recovery,
-rule checks, saved runs, comparison, and reports work through the offline path
-once its prerequisites are installed.}
-
-\point{5. What can your analysis say with confidence?}{It can show what was observed
-in the file and the evidence that supports each finding. Coverage depends on the
-file, the decompiler, and the configured limits. Runtime behavior needs separate verification.}
-
-\point{6. Who chooses Ghidra or Hopper?}{REA can select an available compatible
-provider in automatic mode. OctetVellum makes the choice explicit for its
-Windows inventory and routes Android packages to the separate JADX workflow.}
-
-\point{7. Does downloading the PDF start Codex?}{The PDF is rendered locally
-from the saved scan. Any Codex explanations were created earlier, during the
-approved AI analysis.}
-
-\subsection*{Sources and further reading}
-{\small\raggedright
-This guide follows the project implementation and its recorded classroom
-results. The repository includes \file{README.md}, \file{docs/TECHNICAL_GUIDE.md},
-\file{docs/evaluation.json}, and \file{DEVELOPMENT_STATUS.md}.
-\href{https://github.com/NationalSecurityAgency/ghidra}{Ghidra project}\enspace
-\href{https://ghidra.re/ghidra_docs/languages/html/pcoderef.html}{Ghidra p-code reference}\enspace
-\href{https://ghidra.re/ghidra_docs/languages/html/sleigh.html}{SLEIGH}\enspace
-\href{https://www.ghidradocs.com/12.1.4_PUBLIC/docs/DecompilerDoxygen/html/index.html}{Decompiler workflow}\enspace
-\href{https://github.com/skylot/jadx}{JADX project}\enspace
-\href{https://github.com/morluto/rea/blob/main/docs/getting-started/cli.md#choose-a-provider}{REA provider selection}\par
-}
-
+\section*{Live demo}
+Attach an authorized APK and start a local scan. Show one manifest permission,
+the saved class count, and a finding's evidence. Open the PDF overview.
+If a second scan is available, compare the results. Use a separate, eligible
+Appium run if you want to demonstrate the optional AI feature.
 \end{document}

@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from engines.ghidra_engine import _probe_isolation, _sandbox_prefix, _system_tool
+from engines.isolation import _probe_isolation, _sandbox_prefix, _system_tool
 from engines.process import ProcessError, run_tool
 
 ROOT = Path(__file__).resolve().parents[1]

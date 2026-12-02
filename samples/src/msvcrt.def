@@ -1,8 +1,0 @@
-LIBRARY msvcrt.dll
-EXPORTS
-  memcpy
-  memset
-  puts
-  rand
-  strcmp
-  strcpy

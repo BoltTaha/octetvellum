@@ -20,36 +20,32 @@ from uuid import uuid4
 
 import streamlit as st
 
-from engines.binary import BinaryValidationError, read_binary
+from engines.apk import MAX_APK_SIZE, ApkError, read_apk
 from project_identity import APP_NAME, APP_SLUG, display_tools
-from reporting import ANDROID_PERMISSION_MEANINGS, finding_location, finding_summary, make_json, make_pdf, windows_scan_steps
+from reporting import ANDROID_PERMISSION_MEANINGS, finding_location, finding_summary, make_json, make_pdf
 from reporting.code_export import make_code_zip
 from reporting.rule_evidence import COVERAGE_NOTE, finding_excerpt, rule_coverage
 from reporting.source_comparison import compare_eventora
 from run_history import list_runs, load_result, save_run
 from security.redaction import redact_text
-from security.rules import RULES
-from workflow import ANDROID_DEMO_SHA256, MAX_APK_SIZE, MAX_FILE_SIZE, DemoError, _educational_fingerprint, analyze, availability
+from workflow import ANDROID_DEMO_SHA256, DemoError, analyze, availability
 
 
 ROOT = Path(__file__).resolve().parent
 PAGES = (
-    "Overview",
     "New Analysis",
+    "Overview",
     "Saved Runs",
     "Live Analysis",
     "Reverse Engineering Explorer",
     "Vulnerability Dashboard",
     "Comparison",
     "Security Report",
-    "Evaluation",
 )
 ENGINE_LABELS = {
-    "local": "Local Windows EXE analysis",
-    "ai": "AI-assisted Windows EXE analysis",
-    "apk": "Local Android APK analysis",
-    "ghidra": "Ghidra Headless",
-    "rea": "REA MCP",
+    "apk": "Local APK analysis",
+    "apk_ai": "AI-assisted classroom review",
+    "apk_rea": "REA inventory",
     "codex": "Codex CLI authentication",
 }
 SEVERITY_COLORS = {
@@ -60,8 +56,6 @@ SEVERITY_COLORS = {
     "Info": "#766E61",
     "Unspecified": "#766E61",
 }
-WINDOWS_TOKEN_APIS = {"adjusttokenprivileges", "checktokenmembership", "gettokeninformation", "lookupprivilegevaluea",
-                      "lookupprivilegevaluew", "openprocesstoken", "openthreadtoken"}
 LOGGER = logging.getLogger(__name__)
 
 
@@ -89,7 +83,7 @@ class AnalysisJob:
         return endpoint - self.started
 
 
-def _worker(job: AnalysisJob, content: bytes, suffix: str, consent: bool, rea_inventory: bool) -> None:
+def _worker(job: AnalysisJob, content: bytes, consent: bool, rea_inventory: bool) -> None:
     def on_log(stage: str, message: str) -> None:
         job.messages.put(("log", (time.monotonic() - job.started, stage, message)))
 
@@ -97,7 +91,7 @@ def _worker(job: AnalysisJob, content: bytes, suffix: str, consent: bool, rea_in
     error = ""
     try:
         with TemporaryDirectory(prefix=f"{APP_SLUG}-upload-") as temp:
-            path = Path(temp) / f"sample{suffix}"
+            path = Path(temp) / "sample.apk"
             path.write_bytes(content)
             path.chmod(0o400)
             result = analyze(
@@ -107,7 +101,6 @@ def _worker(job: AnalysisJob, content: bytes, suffix: str, consent: bool, rea_in
                 on_log=on_log,
                 cancel=job.cancel,
                 display_name=job.filename,
-                demo_upload=True,
                 rea_inventory=rea_inventory,
                 explain_report=job.mode == "ai",
             )
@@ -126,12 +119,11 @@ def _worker(job: AnalysisJob, content: bytes, suffix: str, consent: bool, rea_in
     }
     if result is not None:
         evidence = result.get("evidence", {})
-        android = job.format == "APK"
         run.update(
             status="Partial" if result.get("complete") is False else "Completed",
             findings=len(result.get("findings", [])),
-            recovered=len(evidence.get("classes" if android else "functions", [])),
-            permissions=len(evidence.get("permissions", [])) if android else None,
+            recovered=len(evidence.get("classes", [])),
+            permissions=len(evidence.get("permissions", [])),
         )
     try:
         save_run(run, result)
@@ -219,7 +211,7 @@ def _status_card(title: str, status: dict) -> None:
 def _overview(statuses: dict) -> None:
     st.markdown(
         '<div class="ra-hero"><p class="ra-label">Information Security Lab</p>'
-        f'<h1>{APP_NAME}</h1><p>Static binary analysis and security evidence</p></div>',
+        f'<h1>{APP_NAME}</h1><p>Android APK analysis and security evidence</p></div>',
         unsafe_allow_html=True,
     )
     left, right, activity = st.columns([1.2, 1.1, 2])
@@ -231,8 +223,8 @@ def _overview(statuses: dict) -> None:
         if st.button("Refresh status", key="refresh_tools"):
             _availability.clear()
             st.rerun()
-        for keys in (("local", "ai", "apk"), ("ghidra", "rea", "codex")):
-            for column, key in zip(st.columns(3), keys, strict=True):
+        for keys in (("apk", "apk_ai"), ("apk_rea", "codex")):
+            for column, key in zip(st.columns(len(keys)), keys, strict=True):
                 with column:
                     _status_card(ENGINE_LABELS[key], statuses.get(key, {}))
 
@@ -247,29 +239,24 @@ def _new_analysis(statuses: dict, job: AnalysisJob | None, history: list[dict]) 
             "Cancelling…" if cancelled else "Cancel analysis", key="cancel_from_upload",
             disabled=cancelled, on_click=job.cancel.set,
         )
-    st.caption("Upload an educational file you are authorized to inspect.")
+    st.caption("Choose an Android APK you are authorized to inspect. The app reads it without installing or running it.")
     upload = st.file_uploader(
-        "Windows EXE or Android APK",
-        type=["exe", "apk"],
-        help=f"EXE up to {MAX_FILE_SIZE // 1024 ** 2} MiB. APK up to {MAX_APK_SIZE // 1024 ** 2} MiB.",
+        "Android APK",
+        type=["apk"],
+        help=f"APK up to {MAX_APK_SIZE // 1024 ** 2} MiB.",
     )
     if upload is None:
         st.button("Start analysis", type="primary", disabled=True)
         return
 
     display_name = _display_name(upload.name)
-    extension = Path(upload.name.replace("\\", "/")).suffix.lower()
-    signature = bytes(upload.getbuffer()[:4])
-    android = extension == ".apk"
-    signature_ok = (extension == ".exe" and signature.startswith(b"MZ")) or (android and signature == b"PK\x03\x04")
-    limit = MAX_APK_SIZE if android else MAX_FILE_SIZE
     st.text(f"{display_name}  •  {upload.size:,} bytes")
-    if not 0 < upload.size <= limit:
-        st.error(f"The file must contain between 1 and {limit:,} bytes.")
+    if not 0 < upload.size <= MAX_APK_SIZE:
+        st.error(f"The APK must be nonempty and at most {MAX_APK_SIZE // (1024 ** 2)} MiB.")
         st.button("Start analysis", type="primary", disabled=True)
         return
-    if not signature_ok:
-        st.error("Upload a Windows EXE or Android APK whose contents match its extension.")
+    if Path(display_name).suffix.lower() != ".apk" or bytes(upload.getbuffer()[:4]) != b"PK\x03\x04":
+        st.error("Upload an Android APK whose contents match its extension.")
         st.button("Start analysis", type="primary", disabled=True)
         return
 
@@ -278,46 +265,37 @@ def _new_analysis(statuses: dict, job: AnalysisJob | None, history: list[dict]) 
     if any(run["sha256"] == digest and run["has_result"] for run in history):
         st.button("Open previous runs for this file", on_click=_show_saved_for_file, args=(digest,))
     apk_ai_allowed = digest == ANDROID_DEMO_SHA256
-    mode_label = st.radio(
-        "Analysis mode",
-        [_mode_name("local")] if android and not apk_ai_allowed else [_mode_name("local"), _mode_name("ai")],
-        horizontal=True,
-    )
-    mode = "ai" if mode_label == _mode_name("ai") else "local"
-    engine = statuses.get(("apk_ai" if mode == "ai" else "apk") if android else mode, {})
+    mode = "local"
+    if apk_ai_allowed:
+        label = st.radio("Analysis mode", [_mode_name("local"), _mode_name("ai")], horizontal=True)
+        mode = "ai" if label == _mode_name("ai") else "local"
+    else:
+        st.caption("Local static analysis")
+    engine = statuses.get("apk_ai" if mode == "ai" else "apk", {})
     if not engine.get("available"):
         st.warning(str(engine.get("detail", "This analysis engine is unavailable.")))
-    if android and not apk_ai_allowed:
-        st.caption("Android AI review is available for the pinned Appium ApiDemos classroom APK.")
-
-    cycle = st.session_state.get("upload_cycle", 0)
-    authorized = st.checkbox(
-        "I own this educational file or have permission to analyze it.",
-        key=f"authorized_{digest}_{cycle}",
-    )
     rea_inventory = False
-    if mode == "ai":
-        st.caption("Codex uses your ChatGPT sign-in for the classroom review and plain-English explanations in the PDF.")
-        consent = st.checkbox(
-            "Allow Codex to review selected evidence and explain verified findings from this sample.",
-            key=f"cloud_consent_{digest}_{cycle}",
-        )
-    else:
-        consent = False
-        st.caption("Local static analysis keeps the file and its evidence on this computer.")
-        classroom_sample = apk_ai_allowed if android else _educational_fingerprint(digest)
-        if classroom_sample:
-            rea = statuses.get("apk_rea" if android else "rea", {})
+    consent = False
+    cycle = st.session_state.get("upload_cycle", 0)
+    if apk_ai_allowed:
+        if mode == "ai":
+            consent = st.checkbox(
+                "Allow Codex to review selected evidence and explain verified findings.",
+                key=f"cloud_consent_{digest}_{cycle}",
+            )
+        else:
+            rea = statuses.get("apk_rea", {})
             rea_inventory = st.checkbox("Verify inventory with standalone REA",
-                                        key=f"offline_rea_{digest}_{cycle}", disabled=not rea.get("available"),
-                                        help=rea.get("detail"))
+                                         key=f"offline_rea_{digest}_{cycle}", disabled=not rea.get("available"),
+                                         help=rea.get("detail"))
 
-    can_start = bool(engine.get("available") and authorized and not busy and (mode != "ai" or consent))
+    can_start = bool(engine.get("available") and not busy and (mode != "ai" or consent))
+    st.caption("By starting, you confirm you have permission to analyze this APK.")
     if st.button("Start analysis", type="primary", disabled=not can_start):
-        job = AnalysisJob(display_name, mode, digest, "APK" if android else "EXE", upload.size)
+        job = AnalysisJob(display_name, mode, digest, "APK", upload.size)
         st.session_state.job = job
         st.session_state.upload_cycle = cycle + 1
-        threading.Thread(target=_worker, args=(job, upload.getvalue(), extension, consent, rea_inventory), daemon=True).start()
+        threading.Thread(target=_worker, args=(job, upload.getvalue(), consent, rea_inventory), daemon=True).start()
         st.session_state.next_page = "Live Analysis"
         st.rerun()
 
@@ -373,7 +351,7 @@ def _history() -> list[dict]:
     unsaved = [run for run, _ in st.session_state.unsaved_runs.values()]
     if unsaved:
         st.warning("Some runs are available only in this browser session because the disk write failed.")
-    return sorted(saved + unsaved, key=lambda run: (run["finished_at"], run["id"]), reverse=True)
+    return sorted((run for run in saved + unsaved if run["format"] == "APK"), key=lambda run: (run["finished_at"], run["id"]), reverse=True)
 
 
 def _saved_result(run_id: str) -> dict | None:
@@ -393,7 +371,6 @@ def _open_saved(run_id: str, page: str) -> None:
 
 def _show_saved_for_file(digest: str) -> None:
     st.session_state.saved_search = digest
-    st.session_state.saved_format = "All files"
     _goto("Saved Runs")
 
 
@@ -408,11 +385,8 @@ def _saved_runs(history: list[dict]) -> None:
         st.info("Run an analysis to start your local history.")
         st.button("New analysis", type="primary", on_click=_goto, args=("New Analysis",))
         return
-    left, right = st.columns([2, 1])
-    term = left.text_input("Search by filename or SHA-256", key="saved_search").strip().casefold()
-    file_type = right.selectbox("File type", ["All files", "EXE", "APK"], key="saved_format")
-    visible = [run for run in _search(history, term, "filename", "sha256")
-               if file_type == "All files" or run["format"] == file_type]
+    term = st.text_input("Search by filename or SHA-256", key="saved_search").strip().casefold()
+    visible = _search(history, term, "filename", "sha256")
     st.caption(f"{len(visible)} of {len(history)} runs")
     if not visible:
         st.info("No runs match the current filters.")
@@ -432,10 +406,7 @@ def _saved_runs(history: list[dict]) -> None:
         if run["error"]:
             st.text(run["error"])
         return
-    if run["format"] == "APK":
-        st.text(f"{run['permissions']} declared permissions • {run['recovered']} recovered classes")
-    else:
-        st.text(f"{run['recovered']} recovered functions")
+    st.text(f"{run['permissions']} declared permissions • {run['recovered']} recovered classes")
     columns = st.columns(3)
     for column, label, page in zip(columns, ("Open evidence", "View findings", "Security report"),
                                   ("Reverse Engineering Explorer", "Vulnerability Dashboard", "Security Report"), strict=True):
@@ -446,63 +417,9 @@ def _search(rows: list, term: str, *fields: str) -> list:
     return [row for row in rows if any(term in str(row.get(key, "")).casefold() for key in fields)]
 
 
-def _metadata(metadata: dict) -> None:
-    fields = {
-        "filename": "Filename",
-        "size": "Size (bytes)",
-        "sha256": "SHA-256",
-        "format": "Format",
-        "architecture": "Architecture",
-        "entry_point": "Entry point",
-    }
-    _table([
-        {"Property": label, "Value": str(metadata[key]) if metadata.get(key) is not None else "Unavailable"}
-        for key, label in fields.items()
-    ])
-    st.subheader("Sections")
-    _table(_row_data(metadata.get("sections", []), {"name": "Section", "address": "Address", "size": "Size", "flags": "Flags"}))
-    st.subheader("Security mitigations")
-    _table([
-        {"Mitigation": name, "State": status}
-        for name, status in metadata.get("mitigations", {}).items()
-    ], "Mitigation information unavailable.")
-
-
 def _open_code(target: str) -> None:
     st.session_state.code_anchor = target
     _goto("Reverse Engineering Explorer")
-
-
-def _functions(functions: list, term: str, anchor=None) -> None:
-    matching = _search(functions, term, "name", "entry", "pseudocode")
-    if not matching:
-        st.caption("No functions match the current filter or function evidence is unavailable.")
-        return
-
-    _table(_row_data(matching, {"name": "Function", "entry": "Entry"}))
-    index = st.selectbox(
-        "Function details",
-        range(len(matching)),
-        index=next((i for i, function in enumerate(matching) if function["entry"] == anchor), 0),
-        format_func=lambda i: f"{matching[i].get('name', 'Unnamed')}  [{matching[i].get('entry', 'address unavailable')}]",
-    )
-    function = matching[index]
-    st.subheader("Decompiled pseudocode")
-    st.caption("Ghidra’s C-like reconstruction of the binary.")
-    if function.get("pseudocode"):
-        st.code(function["pseudocode"], language="c")
-    else:
-        st.caption("Pseudocode unavailable for this function.")
-    st.subheader("Assembly instructions")
-    instructions = function.get("instructions", [])
-    if instructions:
-        st.code("\n".join(f"{row.get('address', '')}   {row.get('text', '')}" for row in instructions), language=None)
-    else:
-        st.caption("Instruction evidence unavailable for this function.")
-    st.subheader("Cross-references")
-    _table(_row_data(function.get("references", []), {"from": "Source", "to": "Target", "type": "Reference type"}))
-    st.subheader("Control flow")
-    _table(_row_data(function.get("blocks", []), {"start": "Start", "end": "End", "successors": "Successors"}))
 
 
 def _explorer(result: dict) -> None:
@@ -510,103 +427,47 @@ def _explorer(result: dict) -> None:
     metadata = result.get("metadata", {})
     anchor = st.session_state.pop("code_anchor", None)
     if inventory := result.get("evidence", {}).get("rea_inventory"):
-        if result.get("analysis_kind") == "apk":
-            st.caption(f"Standalone REA / JADX verified {inventory['class_count']} classes.")
-        else:
-            st.caption(f"Standalone REA / Ghidra verified {inventory['procedure_address_count']} procedure addresses.")
+        st.caption(f"Standalone REA / JADX verified {inventory['class_count']} classes.")
     st.text(str(metadata.get("filename", "")))
-    if result.get("analysis_kind") == "apk":
-        evidence = result.get("evidence", {})
-        _plain("Android package", metadata.get("package_name"))
-        _plain("Minimum SDK", metadata.get("min_sdk"))
-        _plain("Target SDK", metadata.get("target_sdk"))
-        _plain("SHA-256", metadata.get("sha256"))
-        permission_tab, component_tab, code_tab, package_tab = st.tabs(
-            ["Permissions", "Components", "Recovered code", "Package contents"],
-            default="Recovered code" if anchor else "Permissions",
-        )
-        with permission_tab:
-            st.caption("AndroidManifest.xml declares requests. The code table lists explicit permission references in recovered classes.")
-            _table([{"Requested permission": permission, "What it allows": ANDROID_PERMISSION_MEANINGS.get(permission, "")}
-                    for permission in evidence.get("permissions", [])],
-                   "The manifest declares no requested permissions.")
-            st.subheader("Permission references in code")
-            _table(_row_data(evidence.get("permission_references", []), {
-                "permission": "Permission", "class": "Recovered class", "line": "Code line", "reference": "Reference type", "snippet": "Evidence",
-            }), "No explicit permission references were recovered.")
-        with component_tab:
-            _table(_row_data(evidence.get("components", []), {
-                "type": "Component type", "name": "Name", "exported": "Declared exported value",
-                "permission": "Declared permission", "source_class": "Recovered class",
-            }), "The manifest declares no application components.")
-        with code_tab:
-            term = st.text_input("Search recovered Android classes and code").strip().casefold()
-            classes = _search(evidence.get("classes", []), term, "name", "code")
-            _plain("Recovered classes", len(evidence.get("classes", [])))
-            if classes:
-                index = next((i for i, row in enumerate(classes) if row["name"] == anchor), 0)
-                selection = st.selectbox("Android class", range(len(classes)), index=index, format_func=lambda i: classes[i]["name"])
-                st.code(classes[selection]["code"], language="java", line_numbers=True, height=540)
-            else:
-                st.caption("No recovered classes match this view.")
-        with package_tab:
-            _plain("DEX entries", ", ".join(evidence.get("dex_entries", [])))
-            _plain("Native architectures", ", ".join(evidence.get("native_abis", [])))
-            _table([{"Manifest setting": key, "Declared value": value} for key, value in evidence.get("settings", {}).items()])
-        for limitation in result.get("limitations", []):
-            st.caption(limitation)
-        return
-
     evidence = result.get("evidence", {})
-    if steps := windows_scan_steps(result):
-        with st.expander("How this EXE was checked", expanded=anchor is None):
-            for title, detail in steps:
-                st.markdown(f"**{title}**")
-                st.caption(detail)
-            st.caption("Available EXE checks in this release")
-            st.write(", ".join(rule[0].lower() for rule in RULES.values()) + ".")
-    term = st.text_input("Filter functions, strings, imports, and exports").strip().casefold()
-    meta_tab, function_tab, string_tab, symbol_tab = st.tabs(
-        ["Binary metadata", "Functions", "Strings", "Imports and exports"],
-        default="Functions" if anchor else "Binary metadata",
+    _plain("Android package", metadata.get("package_name"))
+    _plain("Minimum SDK", metadata.get("min_sdk"))
+    _plain("Target SDK", metadata.get("target_sdk"))
+    _plain("SHA-256", metadata.get("sha256"))
+    permission_tab, component_tab, code_tab, package_tab = st.tabs(
+        ["Permissions", "Components", "Recovered code", "Package contents"],
+        default="Recovered code" if anchor else "Permissions",
     )
-    with meta_tab:
-        _metadata(metadata)
-        st.subheader("Windows execution context")
-        st.caption("Embedded manifest declarations and recovered token-related API calls. Effective Windows privileges depend on how the process is started.")
-        _table(_row_data(metadata.get("execution_levels", []), {"level": "Requested execution level", "ui_access": "UI access", "language_id": "Manifest language ID"}),
-               "No supported execution level was recovered from the embedded manifest.")
-        token_calls = [{"Function": function["name"], "Address": call.get("site"), "API": call["name"]}
-                       for function in evidence.get("functions", []) for call in function.get("calls", [])
-                       if (call.get("name") or "").casefold().removeprefix("__imp_").lstrip("_").split("@", 1)[0] in WINDOWS_TOKEN_APIS]
-        _table(token_calls, "No selected Windows token API calls were recovered.")
-    with function_tab:
-        _functions(evidence.get("functions", []), term, anchor)
-    with string_tab:
-        strings = _search(evidence.get("strings", []), term, "address", "text")
-        _table(_row_data(strings, {"address": "Address", "text": "String"}))
-        reference_rows = [
-            {"String address": string.get("address"), "Source": ref.get("from"), "Function": ref.get("function")}
-            for string in strings
-            for ref in string.get("references", [])
-        ]
-        st.subheader("String references")
-        _table(reference_rows)
-    with symbol_tab:
-        st.subheader("Imported libraries")
-        _table([{"Library": name} for name in metadata.get("libraries", []) if term in name.casefold()])
-        st.subheader("Imported symbols")
-        imports = _search(metadata.get("imports", []), term, "name", "library")
-        _table(_row_data(imports, {"library": "Library", "name": "Symbol"}))
-        st.subheader("Exported symbols")
-        exports = _search(metadata.get("exports", []), term, "name", "address")
-        _table(_row_data(exports, {"name": "Symbol", "address": "Address"}))
-
-    limitations = evidence.get("limitations", [])
-    if limitations:
-        with st.expander("Extraction limitations"):
-            for limitation in limitations:
-                st.text(str(limitation))
+    with permission_tab:
+        st.caption("AndroidManifest.xml declares requests. The code table lists explicit permission references in recovered classes.")
+        _table([{"Requested permission": permission, "What it allows": ANDROID_PERMISSION_MEANINGS.get(permission, "")}
+                for permission in evidence.get("permissions", [])],
+               "The manifest declares no requested permissions.")
+        st.subheader("Permission references in code")
+        _table(_row_data(evidence.get("permission_references", []), {
+            "permission": "Permission", "class": "Recovered class", "line": "Code line", "reference": "Reference type", "snippet": "Evidence",
+        }), "No explicit permission references were recovered.")
+    with component_tab:
+        _table(_row_data(evidence.get("components", []), {
+            "type": "Component type", "name": "Name", "exported": "Declared exported value",
+            "permission": "Declared permission", "source_class": "Recovered class",
+        }), "The manifest declares no application components.")
+    with code_tab:
+        term = st.text_input("Search recovered Android classes and code").strip().casefold()
+        classes = _search(evidence.get("classes", []), term, "name", "code")
+        _plain("Recovered classes", len(evidence.get("classes", [])))
+        if classes:
+            index = next((i for i, row in enumerate(classes) if row["name"] == anchor), 0)
+            selection = st.selectbox("Android class", range(len(classes)), index=index, format_func=lambda i: classes[i]["name"])
+            st.code(classes[selection]["code"], language="java", line_numbers=True, height=540)
+        else:
+            st.caption("No recovered classes match this view.")
+    with package_tab:
+        _plain("DEX entries", ", ".join(evidence.get("dex_entries", [])))
+        _plain("Native architectures", ", ".join(evidence.get("native_abis", [])))
+        _table([{"Manifest setting": key, "Declared value": value} for key, value in evidence.get("settings", {}).items()])
+    for limitation in result.get("limitations", []):
+        st.caption(limitation)
 
 
 def _finding_rows(findings: list) -> list[dict]:
@@ -751,11 +612,11 @@ def _eventora_comparison(history: list[dict]) -> None:
         bundled = ROOT / "Test/Eventora/app-release.apk"
         if upload is not None:
             if not 0 < upload.size <= MAX_APK_SIZE:
-                raise BinaryValidationError(f"The APK must be nonempty and at most {MAX_APK_SIZE // (1024 ** 2)} MiB.")
+                raise ApkError(f"The APK must be nonempty and at most {MAX_APK_SIZE // (1024 ** 2)} MiB.")
             apk = upload.getvalue()
         elif scans[index]["sha256"] == expected and bundled.is_file():
-            apk = read_binary(bundled, max_bytes=MAX_APK_SIZE)
-    except BinaryValidationError as exc:
+            apk = read_apk(bundled)
+    except ApkError as exc:
         st.warning(str(exc))
 
     comparison = compare_eventora(reference, result, apk)
@@ -789,7 +650,7 @@ def _comparison(history: list) -> None:
             st.info("Complete two analyses to compare modes or educational sample variants.")
         else:
             left_column, right_column = st.columns(2)
-            baseline = next((index for index, run in enumerate(history[1:], 1) if run["format"] == history[0]["format"]), 1)
+            baseline = 1
             left_index = left_column.selectbox("Baseline analysis", range(len(history)), index=baseline, format_func=lambda i: _entry_label(history[i]))
             alternatives = [index for index in range(len(history)) if index != left_index]
             right_index = right_column.selectbox("Comparison analysis", alternatives, format_func=lambda i: _entry_label(history[i]))
@@ -889,36 +750,6 @@ def _report(result: dict) -> None:
             st.text(str(limitation))
 
 
-def _evaluation() -> None:
-    st.title("Academic evaluation")
-    path = ROOT / "docs" / "evaluation.json"
-    if not path.is_file():
-        st.info("No measured experimental results have been recorded.")
-        return
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        st.error("The evaluation results file could not be read.")
-        st.code(str(exc), language=None)
-        return
-    _plain("Evaluation unit", document.get("unit"))
-    _plain("Ground truth", document.get("ground_truth"))
-    if document.get("cohort"):
-        _plain("Sample cohort", ", ".join(document["cohort"]))
-        if any(name.startswith("elf-") for name in document["cohort"]):
-            st.caption("This benchmark covers Windows EXE and Linux ELF fixtures. APK manifest analysis was added after these experiments.")
-    if document.get("excluded_unbuilt"):
-        _plain("Unbuilt samples", ", ".join(document["excluded_unbuilt"]))
-    experiments = document.get("experiments", [])
-    _table(_row_data(experiments, {
-        "experiment": "Experiment", "status": "Status", "tp": "TP", "fp": "FP", "fn": "FN",
-        "precision": "Precision", "recall": "Recall", "f1": "F1", "elapsed_seconds": "Elapsed (s)",
-    }), "No experiment measurements are available.")
-    for experiment in experiments:
-        if experiment.get("detail"):
-            st.text(f"{experiment.get('experiment', 'Experiment')}\n{experiment['detail']}")
-
-
 def _app() -> None:
     st.set_page_config(page_title=APP_NAME, layout="wide", initial_sidebar_state="expanded")
     st.markdown(f"<style>{(ROOT / 'assets' / f'{APP_SLUG}.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
@@ -959,8 +790,6 @@ def _app() -> None:
         _live_analysis(job)
     elif page == "Comparison":
         _comparison(usable)
-    elif page == "Evaluation":
-        _evaluation()
     elif selected is None:
         st.title(page)
         st.info("Complete an analysis to open this view.")

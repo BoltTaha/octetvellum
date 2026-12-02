@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
+import stat
 import struct
 import time
 import xml.etree.ElementTree as ET
@@ -19,6 +21,7 @@ from security.risk_assessment import risk_score
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 NO_STRING = 0xFFFFFFFF
+MAX_APK_SIZE = 64 * 1024 * 1024
 MAX_MANIFEST_SIZE = 2 * 1024 * 1024
 MAX_DECODED_TEXT = 4 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 20_000
@@ -34,6 +37,24 @@ APK_RULES = ("APK001", "APK002", "APK003", "APK004", "APK005", "APK006")
 
 class ApkError(ValueError):
     """The package or manifest could not be inspected safely."""
+
+
+def read_apk(path):
+    """Read a bounded regular APK file safely, even if it changes during the read."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            snapshot = os.fstat(stream.fileno())
+            if not stat.S_ISREG(snapshot.st_mode):
+                raise ApkError("A regular APK file is required.")
+            if not 0 < snapshot.st_size <= MAX_APK_SIZE:
+                raise ApkError(f"The APK must be nonempty and at most {MAX_APK_SIZE // (1024 ** 2)} MiB.")
+            data = stream.read(MAX_APK_SIZE + 1)
+    except OSError as exc:
+        raise ApkError(f"Could not read the APK ({exc.strerror}).") from exc
+    if len(data) != snapshot.st_size:
+        raise ApkError("The APK changed size while it was being read.")
+    return data
 
 
 def _string_pool(chunk: memoryview, header_size: int):

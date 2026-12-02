@@ -9,21 +9,14 @@ from unittest.mock import patch
 
 import pytest
 
-from engines.codex_engine import CodexError, codex_status, investigate, parse_codex_output, write_report_explanations
-from engines.ghidra_engine import ghidra_status
+from engines.codex_engine import CodexError, codex_status, investigate, parse_codex_output
 from engines.jadx_engine import jadx_status
-from engines.rea_engine import REA_TOOL_NAME, mcp_server_command, rea_android_available, rea_available, rea_failure, rea_tool_used
+from engines.rea_engine import REA_TOOL_NAME, mcp_server_command, rea_android_available, rea_failure, rea_tool_used
 from project_identity import project_setting
+from test_apk import apk_bytes
 from workflow import DemoError, _explain_report, analyze
 
-SAMPLES = Path(__file__).resolve().parents[1] / "samples/bin"
-
-
-def fixture(name):
-    path = SAMPLES / name
-    if path.is_file() or not name.endswith(".exe"):
-        return path
-    return SAMPLES / "supplemental" / name
+SAMPLE = Path(__file__).resolve().parents[1] / "samples/downloads/ApiDemos-debug.apk"
 
 
 def mcp_messages(argv, requests, timeout=10):
@@ -62,78 +55,33 @@ def test_codex_explanation_pass_sends_only_facts_and_preserves_the_finding(monke
     assert "plain_language" not in finding
 
 
-class AnalysisWorkflowTests(TestCase):
-    def test_actual_metadata_diagnostic_has_real_logs_and_is_marked_incomplete(self):
-        sample = fixture("vulnerable.elf")
-        if not sample.is_file():
-            self.skipTest("Build classroom fixtures with ./samples/build.sh elf.")
-        log = []
-        result = analyze(sample, metadata_only=True, on_log=lambda stage, message: log.append((stage, message)),
-                         display_name="../../classroom<script>.elf")
-        self.assertEqual(result["metadata"]["filename"], "classroom_script_.elf")
-        self.assertFalse(result["complete"])
-        self.assertEqual(result["evidence"]["functions"], [])
-        self.assertEqual({item["rule_id"] for item in result["findings"]}, {"R005"})
-        phases = [stage for stage, _ in log]
-        self.assertEqual(phases[0], "File validation")
-        self.assertEqual(phases[-1], "Report generation")
-        self.assertNotIn("Reverse engineering", phases)
+def test_local_analysis_remains_available_without_codex(tmp_path, monkeypatch):
+    sample = tmp_path / "sample.apk"
+    sample.write_bytes(apk_bytes())
+    monkeypatch.setenv("OCTETVELLUM_CODEX_BIN", "/missing/explicit-codex")
+    assert analyze(sample)["mode"] == "local"
 
-    def test_cancelled_job_does_not_start_analysis(self):
-        cancel = Event()
-        cancel.set()
-        with self.assertRaisesRegex(DemoError, "cancelled"):
-            analyze(fixture("vulnerable.elf"), cancel=cancel)
 
-    def test_ai_requires_explicit_consent(self):
-        with self.assertRaisesRegex(DemoError, "consent"):
-            analyze(fixture("vulnerable.elf"), mode="ai")
+def test_cancelled_job_does_not_start_analysis(tmp_path):
+    cancel = Event()
+    cancel.set()
+    with pytest.raises(DemoError, match="cancelled"):
+        analyze(tmp_path / "sample.apk", cancel=cancel)
 
-    def test_ai_rejects_a_binary_outside_the_current_classroom_manifest(self):
-        sample = fixture("vulnerable.elf")
-        if not sample.is_file():
-            self.skipTest("Build classroom fixtures with ./samples/build.sh elf.")
-        with TemporaryDirectory() as directory:
-            modified = Path(directory) / "different.elf"
-            modified.write_bytes(sample.read_bytes() + b"additional classroom bytes")
-            with self.assertRaisesRegex(DemoError, "project-built classroom fixtures"):
-                analyze(modified, mode="ai", consent=True)
 
-    def test_real_ghidra_elf_workflow(self):
-        self._check_local("vulnerable.elf", "ELF")
-
-    def test_real_ghidra_pe_workflow_and_corrected_comparison(self):
-        vulnerable = self._check_local("vulnerable.exe", "PE")
-        corrected = self._check_local("corrected.exe", "PE", vulnerable=False)
-        self.assertEqual(corrected["metadata"]["mitigations"]["aslr"], "present")
-        self.assertEqual(vulnerable["metadata"]["mitigations"]["aslr"], "missing")
-        self.assertGreater(len(vulnerable["findings"]), len(corrected["findings"]))
-
-    def _check_local(self, name, file_format, vulnerable=True):
-        path = fixture(name)
-        if not path.is_file():
-            self.skipTest(f"The required sample {name} is missing. Build the classroom fixtures.")
-        status = ghidra_status()
-        if not status["available"]:
-            self.skipTest(status["detail"])
-        result = analyze(path)
-        self.assertTrue(result["complete"])
-        self.assertEqual(result["metadata"]["format"], file_format)
-        self.assertTrue(any(function.get("pseudocode") for function in result["evidence"]["functions"]))
-        self.assertTrue(any(function.get("instructions") for function in result["evidence"]["functions"]))
-        if vulnerable:
-            self.assertTrue({"R001", "R003", "R004", "R005", "R006"} <=
-                            {item["rule_id"] for item in result["findings"]})
-        return result
+def test_ai_requires_consent_and_a_pinned_apk(tmp_path):
+    sample = tmp_path / "other.apk"
+    sample.write_bytes(apk_bytes())
+    with pytest.raises(DemoError, match="consent"):
+        analyze(sample, mode="ai")
+    with pytest.raises(DemoError, match="pinned Appium"):
+        analyze(sample, mode="ai", consent=True)
 
 
 class ReaAndCodexIntegrationTests(TestCase):
     def _staged(self, workspace):
-        source = fixture("vulnerable.elf")
-        if not source.is_file():
-            self.skipTest("Build classroom fixtures with ./samples/build.sh elf.")
-        staged = workspace / "sample.elf"
-        staged.write_bytes(source.read_bytes())
+        staged = workspace / "sample.apk"
+        staged.write_bytes(apk_bytes())
         staged.chmod(0o400)
         return staged
 
@@ -153,28 +101,16 @@ class ReaAndCodexIntegrationTests(TestCase):
         self.assertFalse(tools[0]["inputSchema"]["additionalProperties"])
         self.assertEqual(replies[2]["error"]["code"], -32602)
 
-    def test_actual_rea_ghidra_provider(self):
-        ready, detail = rea_available()
-        if not ready:
-            self.skipTest(detail)
-        with TemporaryDirectory() as directory:
-            job = Path(directory)
-            replies = mcp_messages(mcp_server_command(self._staged(job), job), [
-                {"method": "tools/call", "params": {"name": REA_TOOL_NAME, "arguments": {}}},
-            ], timeout=180)
-            self.assertTrue(rea_tool_used(job), rea_failure(job))
-            self.assertGreater(replies[0]["result"]["structuredContent"]["procedure_address_count"], 0)
-
     def test_codex_structured_output_contract(self):
-        claim = {"rule_id": "R005", "evidence_ids": ["mitigation:aslr"], "rationale": "Flag absent"}
+        claim = {"rule_id": "APK003", "evidence_ids": ["apk:backup"], "rationale": "Flag absent"}
         self.assertEqual(parse_codex_output(json.dumps({"claims": [claim]})), [claim])
-        for bad_claim in ({**claim, "rule_id": "R999"}, {**claim, "evidence_ids": []},
+        for bad_claim in ({**claim, "rule_id": "APK999"}, {**claim, "evidence_ids": []},
                           {**claim, "evidence_ids": ["same", "same"]}):
             with self.subTest(bad_claim=bad_claim), self.assertRaises(CodexError):
                 parse_codex_output(json.dumps({"claims": [bad_claim]}))
 
     def test_actual_rea_android_provider(self):
-        source = SAMPLES.parent / "downloads/ApiDemos-debug.apk"
+        source = SAMPLE
         rea_ready, detail = rea_android_available()
         if not rea_ready or not jadx_status()["available"] or not source.is_file():
             self.skipTest(f"REA, pinned JADX and the Appium classroom APK are required. {detail}")
@@ -186,7 +122,7 @@ class ReaAndCodexIntegrationTests(TestCase):
             replies = mcp_messages(mcp_server_command(sample, job), [
                 {"method": "tools/call", "params": {"name": REA_TOOL_NAME, "arguments": {}}},
             ], timeout=180)
-            self.assertTrue(rea_tool_used(job, android=True), rea_failure(job))
+            self.assertTrue(rea_tool_used(job), rea_failure(job))
             self.assertGreater(replies[0]["result"]["structuredContent"]["class_count"], 0)
 
     def test_codex_status_reports_missing_binary_without_credentials(self):
@@ -217,15 +153,15 @@ class ReaAndCodexIntegrationTests(TestCase):
                 patch("engines.codex_engine.rea_tool_used", return_value=True),
                 patch("engines.codex_engine.run_tool", side_effect=complete_run),
             ):
-                _, session = investigate(job / "sample.exe", job, {}, on_log=lambda _: None)
+                _, session = investigate(job / "sample.apk", job, {}, on_log=lambda _: None)
         self.assertEqual(session["requested_model"], "gpt-example")
         self.assertEqual(session["token_usage"], {"input_tokens": 24, "output_tokens": 8, "cached_input_tokens": 0})
 
     def test_live_cloud_assisted_educational_analysis(self):
         reasons = []
-        if not (ghidra := ghidra_status())["available"]:
-            reasons.append(ghidra["detail"])
-        ready, detail = rea_available()
+        if not (jadx := jadx_status())["available"]:
+            reasons.append(jadx["detail"])
+        ready, detail = rea_android_available()
         if not ready:
             reasons.append(detail)
         if not (codex := codex_status())["available"]:
@@ -234,9 +170,9 @@ class ReaAndCodexIntegrationTests(TestCase):
             reasons.append("Explicit classroom cloud consent is required to set OCTETVELLUM_TEST_CLOUD=1.")
         if reasons:
             self.skipTest(" ".join(reasons))
-        sample = fixture("vulnerable.exe")
+        sample = SAMPLE
         if not sample.is_file():
-            self.skipTest("Build the educational PE fixture before cloud integration testing.")
+            self.skipTest("Download the pinned Appium APK before cloud integration testing.")
         result = analyze(sample, mode="ai", consent=True)
         self.assertTrue(result["complete"])
         self.assertTrue(result["codex_session"]["rea_tool_verified"])

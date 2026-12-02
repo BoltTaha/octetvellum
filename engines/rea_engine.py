@@ -1,4 +1,4 @@
-"""A read-only REA MCP bridge for a single staged classroom binary."""
+"""A read-only REA MCP bridge for a single staged classroom APK."""
 
 from __future__ import annotations
 
@@ -24,9 +24,7 @@ PROTOCOL_VERSION = "2025-06-18"
 REA_MARKER = "rea-inventory.json"
 REA_ERROR_MARKER = "rea-error.txt"
 MAX_FRAME = 8_000_000
-MAX_ADDRESSES = 80
 MAX_SAMPLE = 25 * 1024 * 1024
-HEX_ADDRESS = re.compile(r"0x[0-9a-fA-F]{1,16}\Z")
 
 
 class ReaError(RuntimeError):
@@ -40,7 +38,7 @@ def _existing_path(*candidates: str | Path | None) -> Path | None:
     return None
 
 
-def _runtime() -> tuple[Path, Path, Path, Path, Path, Path]:
+def _runtime() -> tuple[Path, Path, Path, Path, Path]:
     node = _existing_path(
         os.environ.get("REA_NODE"), TOOLS / "node/bin/node",
         os.environ.get("CODEX_PRIMARY_RUNTIME_NODE"),
@@ -50,8 +48,6 @@ def _runtime() -> tuple[Path, Path, Path, Path, Path, Path]:
         os.environ.get("REA_ENTRY"), TOOLS / "node_modules/rea-agents/scripts/rea.mjs",
         shutil.which("rea"),
     )
-    ghidra_home = Path(os.environ.get("GHIDRA_INSTALL_DIR") or os.environ.get("GHIDRA_HOME")
-                       or TOOLS / "ghidra_12.2_PUBLIC").resolve()
     java_home = Path(os.environ.get("JAVA_HOME") or TOOLS / "jdk-25").resolve()
     if not (java_home / "bin/javac").is_file() and not os.environ.get("JAVA_HOME"):
         java_home = Path("/usr/lib/jvm/java-25-openjdk-amd64").resolve()
@@ -61,13 +57,11 @@ def _runtime() -> tuple[Path, Path, Path, Path, Path, Path]:
         raise ReaError("A Node.js runtime compatible with REA 6.10.1 is missing.")
     if not entry or entry.suffix != ".mjs":
         raise ReaError("REA package entry point missing. Run ./setup.sh.")
-    if not os.access(ghidra_home / "support/analyzeHeadless", os.X_OK):
-        raise ReaError("Ghidra Headless Analyzer missing. Run ./setup.sh or set GHIDRA_INSTALL_DIR.")
     if not os.access(java_home / "bin/javac", os.X_OK):
-        raise ReaError("Ghidra JDK missing. Run ./setup.sh or set JAVA_HOME.")
+        raise ReaError("Java JDK missing. Run ./setup.sh or set JAVA_HOME.")
     if not bwrap or not unshare:
         raise ReaError("Bubblewrap and unshare are required to isolate the REA worker.")
-    return node, entry, ghidra_home, java_home, bwrap, unshare
+    return node, entry, java_home, bwrap, unshare
 
 
 def _jail_base(bwrap: Path, unshare: Path) -> list[str]:
@@ -82,35 +76,6 @@ def _jail_base(bwrap: Path, unshare: Path) -> list[str]:
     ]
 
 
-def rea_available() -> tuple[bool, str]:
-    """Check local prerequisites and worker isolation without accessing a sample."""
-    try:
-        node, _, _, _, bwrap, unshare = _runtime()
-        version = subprocess.run([node, "--version"], capture_output=True, text=True,
-                                 timeout=5, check=True).stdout.strip().removeprefix("v")
-        major, minor, patch = (int(part) for part in version.split("."))
-        minimum = {22: (23, 4), 24: (22, 1), 26: (12, 1)}
-        if major <= 26 and (major not in minimum or (minor, patch) < minimum[major]):
-            return False, f"Node.js {version} is incompatible with REA 6.10.1."
-        # Ghidra's POSIX bridge uses a private Unix socket, which does not need an active loopback interface.
-        smoke = """
-import socket
-try:
-    with socket.socket(socket.AF_UNIX) as bridge:
-        bridge.bind('/tmp/octetvellum-rea-check.sock')
-        bridge.listen(1)
-except OSError as error:
-    raise SystemExit(f'REA Ghidra Unix socket probe failed: {error}')
-"""
-        probe = subprocess.run([*_jail_base(bwrap, unshare), "--", "/usr/bin/python3", "-c", smoke],
-                               capture_output=True, text=True, timeout=5, check=False)
-        if probe.returncode:
-            return False, probe.stderr.strip() or f"Bubblewrap self-check exited {probe.returncode}."
-        return True, "REA package, Ghidra, JDK and worker isolation are present."
-    except (OSError, ReaError, ValueError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
-
-
 def rea_android_available() -> tuple[bool, str]:
     try:
         _runtime()
@@ -120,6 +85,8 @@ def rea_android_available() -> tuple[bool, str]:
 
 
 def _checked_sample(path: Path, job_root: Path) -> tuple[Path, Path]:
+    if path.suffix.lower() != ".apk":
+        raise ReaError("REA inventory accepts only Android APK files.")
     if job_root.is_symlink() or path.is_symlink():
         raise ReaError("Analysis inputs must be ordinary files in a private job directory.")
     path = path.resolve(strict=True)
@@ -140,15 +107,14 @@ def mcp_server_command(path: Path, job_root: Path) -> list[str]:
     return [sys.executable, str(Path(__file__).resolve()), "--mcp", str(path), str(job_root)]
 
 
-def rea_tool_used(job_root: Path, *, android=False) -> bool:
+def rea_tool_used(job_root: Path) -> bool:
     """Confirm that a successful real REA inventory was returned by this job's broker."""
     try:
         evidence = json.loads((job_root / REA_MARKER).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    provider, counter = ("JADX", "class_count") if android else ("Ghidra", "procedure_address_count")
-    return (isinstance(evidence, dict) and evidence.get("provider") == provider
-            and type(evidence.get(counter)) is int and evidence[counter] > 0)
+    return (isinstance(evidence, dict) and evidence.get("provider") == "JADX"
+            and type(evidence.get("class_count")) is int and evidence["class_count"] > 0)
 
 
 def rea_failure(job_root: Path) -> str | None:
@@ -162,22 +128,18 @@ def rea_failure(job_root: Path) -> str | None:
 
 class _ReaSession:
     def __init__(self, sample: Path, job_root: Path, cancel=None):
-        node, entry, ghidra_home, java_home, bwrap, unshare = _runtime()
+        node, entry, java_home, bwrap, unshare = _runtime()
         with sample.open("rb") as binary:
             self.sample_sha256 = hashlib.file_digest(binary, "sha256").hexdigest()
         runtime = job_root / "rea-runtime"
         runtime.mkdir(mode=0o700, exist_ok=True)
-        self.android = sample.suffix == ".apk"
-        self.sample_path = "/analysis/sample.apk" if self.android else "/analysis/sample.bin"
+        self.sample_path = "/analysis/sample.apk"
         mount_paths = {java_home, entry.parents[2], node.parent}
         command = _jail_base(bwrap, unshare)
-        if self.android:
-            jar = Path(os.environ.get("REA_JADX_MCP_JAR") or TOOLS / "downloads/jadx-headless-mcp-0.7.1-all.jar").resolve()
-            if not jar.is_file():
-                raise ReaError("Pinned JADX engine missing. Run ./setup.sh --android.")
-            command.extend(("--ro-bind", str(jar), "/opt/jadx.jar", "--setenv", "REA_JADX_MCP_JAR", "/opt/jadx.jar"))
-        else:
-            mount_paths.add(ghidra_home)
+        jar = Path(os.environ.get("REA_JADX_MCP_JAR") or TOOLS / "downloads/jadx-headless-mcp-0.7.1-all.jar").resolve()
+        if not jar.is_file():
+            raise ReaError("Pinned JADX engine missing. Run ./setup.sh --android.")
+        command.extend(("--ro-bind", str(jar), "/opt/jadx.jar", "--setenv", "REA_JADX_MCP_JAR", "/opt/jadx.jar"))
         for path in sorted(mount_paths):
             if not path.is_relative_to("/usr"):
                 command.extend(("--ro-bind", str(path), str(path)))
@@ -186,16 +148,12 @@ class _ReaSession:
             "--chdir", "/analysis", "--setenv", "HOME", "/analysis",
             "--setenv", "PATH", f"{java_home / 'bin'}:{node.parent}:/usr/bin",
             "--setenv", "TMPDIR", "/analysis", "--setenv", "LANG", "C.UTF-8",
-            "--setenv", "GHIDRA_INSTALL_DIR", str(ghidra_home), "--setenv", "JAVA_HOME", str(java_home),
-            "--setenv", "REA_ANALYSIS_PROVIDER", "ghidra",
-            "--setenv", "REA_GHIDRA_STARTUP_TIMEOUT_MS", "150000",
-            "--setenv", "GHIDRA_HEADLESS_MAXMEM", "1152M",
+            "--setenv", "JAVA_HOME", str(java_home),
             "--setenv", "JAVA_TOOL_OPTIONS", "-XX:ActiveProcessorCount=2",
             str(node), "--max-old-space-size=512", str(entry), "mcp",
         ))
         prlimit = shutil.which("prlimit")
         if prlimit:
-            # Ghidra's Java compiler keeps its application and bridge classpath jars open.
             command = [prlimit, "--cpu=175", "--fsize=134217728", "--nofile=1024", "--", *command]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True)
@@ -264,9 +222,6 @@ class _ReaSession:
                 error_code = error.get("code") if isinstance(error, dict) else None
                 if isinstance(error_code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code):
                     diagnostic += f" REA code {error_code}."
-                detail = _provider_failure_detail(error)
-                if detail:
-                    diagnostic += f" {detail}"
                 raise ReaError(diagnostic)
             return result
         raise ReaError("REA MCP timed out.")
@@ -277,70 +232,13 @@ class _ReaSession:
         if not isinstance(result.get("protocolVersion"), str):
             raise ReaError("REA MCP did not negotiate a protocol version.")
         self._send({"method": "notifications/initialized"})
-        if self.android:
-            result = self.request("tools/call", {"name": "inspect_android_package", "arguments": {
-                "path": self.sample_path, "detail": "complete",
-            }}, timeout=165)
-            payload = result.get("structuredContent")
-            if payload is None:
-                payload = json.loads(result["content"][0]["text"])
-            return _android_inventory(payload, self.sample_sha256)
-        self.request("tools/call", {"name": "open_binary", "arguments": {
-            "path": self.sample_path, "provider_id": "ghidra",
-        }})
-        result = self.request("tools/call", {"name": "list_procedures",
-                                              "arguments": {"detail": "complete"}}, timeout=165)
+        result = self.request("tools/call", {"name": "inspect_android_package", "arguments": {
+            "path": self.sample_path, "detail": "complete",
+        }}, timeout=165)
         payload = result.get("structuredContent")
         if payload is None:
             payload = json.loads(result["content"][0]["text"])
-        return _inventory_evidence(payload, self.sample_sha256)
-
-
-def _provider_failure_detail(error: Any) -> str | None:
-    """Report known launcher failures without forwarding untrusted analyzer output."""
-    details = error.get("details") if isinstance(error, dict) else None
-    diagnostics = details.get("diagnostics") if isinstance(details, dict) else None
-    if not isinstance(diagnostics, dict):
-        return None
-    streams = (diagnostics.get("stdout"), diagnostics.get("stderr"))
-    output = "\n".join(str(stream.get("text", "")) for stream in streams if isinstance(stream, dict))
-    if "Too many open files" in output:
-        return "Ghidra reported too many open files while loading the REA bridge."
-    if "java.net.SocketException: Operation not permitted" in output:
-        return "The environment denied the private socket used by REA's Ghidra bridge."
-    if "java.lang.OutOfMemoryError" in output:
-        return "Ghidra reported a Java out-of-memory error."
-    return None
-
-
-def _inventory_evidence(payload: Any, sample_sha256: str) -> dict[str, Any]:
-    """Verify REA's evidence envelope and keep only default-space procedure addresses."""
-    if not isinstance(payload, dict) or payload.get("operation") != "list_procedures":
-        raise ReaError("REA MCP did not return a procedure inventory Evidence record.")
-    provider = payload.get("provider")
-    if not isinstance(provider, dict) or provider.get("id") != "ghidra":
-        raise ReaError("REA did not return a procedure inventory from Ghidra.")
-    subject = payload.get("subject")
-    identity = subject.get("identity") if isinstance(subject, dict) else None
-    if not isinstance(identity, dict) or identity.get("sha256") != sample_sha256:
-        raise ReaError("REA procedure inventory hash does not match the classroom sample.")
-    rows = payload.get("normalized_result")
-    if not isinstance(rows, list):
-        raise ReaError("REA MCP did not return normalized procedure rows.")
-    addresses = set()
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("value"), str):
-            raise ReaError("REA MCP did not return normalized procedure rows.")
-        address = row.get("address")
-        if not isinstance(address, str):
-            raise ReaError("REA procedure row has no address.")
-        if HEX_ADDRESS.fullmatch(address):
-            addresses.add(hex(int(address, 16)))
-    if not addresses:
-        raise ReaError("REA returned no default-address-space procedure addresses.")
-    sorted_addresses = sorted(addresses, key=lambda address: int(address, 16))
-    return {"provider": "Ghidra", "address_space": "default", "procedure_address_count": len(sorted_addresses),
-            "procedure_addresses": sorted_addresses[:MAX_ADDRESSES], "truncated": len(sorted_addresses) > MAX_ADDRESSES}
+        return _android_inventory(payload, self.sample_sha256)
 
 
 def _android_inventory(payload, sample_sha256):
@@ -368,8 +266,8 @@ def static_inventory(sample: Path, job_root: Path, *, cancel=None) -> dict:
         raise ReaError(f"REA static inventory failed ({type(exc).__name__}).") from exc
 
 
-def _tool_schema(android=False) -> dict[str, Any]:
-    description = "Read the REA Android class count for the fixed course sample." if android else "Read the Ghidra procedure addresses for the fixed course sample."
+def _tool_schema() -> dict[str, Any]:
+    description = "Read the REA Android class count for the fixed course sample."
     return {"name": REA_TOOL_NAME, "description": description,
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
             "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
@@ -397,7 +295,7 @@ def _serve(sample: Path, job_root: Path) -> None:
             reply["result"] = {"protocolVersion": version, "capabilities": {"tools": {}},
                                "serverInfo": {"name": "octetvellum-static-rea", "version": "1.0"}}
         elif method == "tools/list":
-            reply["result"] = {"tools": [_tool_schema(sample.suffix == ".apk")]}
+            reply["result"] = {"tools": [_tool_schema()]}
         elif method == "ping":
             reply["result"] = {}
         elif method == "tools/call" and isinstance(params, dict):

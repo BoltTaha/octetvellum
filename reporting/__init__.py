@@ -11,26 +11,39 @@ from security import redact_analysis
 
 
 ANDROID_PERMISSION_MEANINGS = {
-    "android.permission.ACCESS_NETWORK_STATE": "Check whether the device is connected to a network.",
+    "android.permission.ACCESS_FINE_LOCATION": "Request precise device location.",
+    "android.permission.ACCESS_COARSE_LOCATION": "Request approximate device location.",
+    "android.permission.CAMERA": "Request access to take pictures or video.",
+    "android.permission.RECORD_AUDIO": "Request access to the microphone.",
+    "android.permission.READ_CONTACTS": "Request access to the device's contacts.",
+    "android.permission.READ_SMS": "Request access to read SMS messages.",
     "android.permission.INTERNET": "Connect to the internet.",
     "android.permission.POST_NOTIFICATIONS": "Ask to show notifications on Android 13 and later.",
-    "android.permission.RECEIVE_BOOT_COMPLETED": "Receive a signal after the device starts, for example to restore reminders.",
     "android.permission.SCHEDULE_EXACT_ALARM": "Request special access to schedule alarms for a precise time.",
+    "android.permission.WRITE_EXTERNAL_STORAGE": "Request write access to shared storage where the Android version permits it.",
+    "android.permission.ACCESS_NETWORK_STATE": "Check whether the device is connected to a network.",
+    "android.permission.RECEIVE_BOOT_COMPLETED": "Receive a signal after the device starts, for example to restore reminders.",
     "android.permission.VIBRATE": "Use the device's vibration motor.",
 }
 
 PLAIN_FINDINGS = {
-    "R001": "The file contains text labeled like a password or credential. Code also refers to that text.",
-    "R002": "The code calls a routine that copies or formats data without taking the available space as an input. Review the surrounding size checks.",
-    "R003": "The file calls an older security algorithm. Check what the app relies on it to protect.",
-    "R004": "The code uses a generator designed for ordinary randomness. Check whether the values need to be unpredictable.",
-    "R005": "The file's settings leave out the build protection named in the evidence.",
-    "R006": "The file contains a value labeled as potentially sensitive. The report hides the value.",
     "APK001": "This build lets someone with debugging access inspect the app while it runs.",
     "APK002": "The app's settings allow network connections that may send data without encryption.",
     "APK003": "The app allows Android to back up its data. The backup rules control which data is included.",
     "APK005": "The recovered code calls an older method for producing a fingerprint of data. Check whether it protects anything sensitive.",
+    "APK006": "The recovered code turns on debugging for embedded web pages. Check whether this setting is needed in the release.",
 }
+
+PLAIN_TITLES = {
+    "APK001": "App debugging enabled",
+    "APK002": "Unencrypted network connections allowed",
+    "APK003": "Android backups allowed",
+    "APK004": "Some app parts accept calls from other apps",
+    "APK005": "Older method used to check data",
+    "APK006": "Web page debugging enabled",
+}
+
+SEVERITY_RANK = {level: rank for rank, level in enumerate(("critical", "high", "medium", "low", "info"))}
 
 
 def finding_location(finding: dict) -> str:
@@ -51,28 +64,6 @@ def finding_summary(finding: dict) -> str:
     return str(finding.get("explanation") or "")
 
 
-def windows_scan_steps(result: dict) -> list[tuple[str, str]]:
-    """Explain each stage using the evidence actually saved for this EXE."""
-    metadata = result.get("metadata", {})
-    if metadata.get("format") != "PE" or metadata.get("kind") != "EXE":
-        return []
-
-    functions = result.get("evidence", {}).get("functions", [])
-    if functions:
-        code_count = sum(bool(function.get("pseudocode")) for function in functions)
-        recovery = (f"Ghidra identified {len(functions):,} functions in the saved evidence. "
-                    f"It reconstructed readable C-like code for {code_count:,} of them.")
-    else:
-        recovery = "This result has no recovered functions. The remaining checks use the evidence available, such as file settings."
-
-    return [
-        ("Read the file", "OctetVellum read the Windows EXE's structure and build settings without running it."),
-        ("Recover code", recovery),
-        ("Check security patterns", "The rules compare file settings and recovered code with known warning signs. "
-         "Each finding links to its evidence. The scan does not measure what happens when the program runs."),
-    ]
-
-
 def make_json(result: dict) -> bytes:
     if "tools" in result:
         result = dict(result, tools=display_tools(result["tools"]))
@@ -90,40 +81,17 @@ def make_pdf(result: dict) -> bytes:
     surface = cairo.PDFSurface(buffer, 595, 842)
     surface.set_metadata(cairo.PDF_METADATA_TITLE, f"{APP_NAME} Security Assessment")
     report = _Page(cairo.Context(surface))
-    name = result.get("metadata", {}).get("filename", "Unnamed sample")
-    report.title(APP_NAME)
-    report.section("Security assessment")
-    report.paragraph(name, size=15)
-    mode = {"local": "Local analysis", "ai": "AI-assisted analysis"}.get(result.get("mode"), "Mode unavailable")
-    report.paragraph(f"{mode}  |  {result.get('elapsed_seconds', 0):.2f} seconds")
-    if result.get("complete") is False:
-        report.paragraph("Partial inspection. The full analysis did not complete.")
+    _write_overview(report, result)
+    report.finish()
+    report._new_page()
+    report.section("Technical details")
+    report.paragraph(f"Analysis time  {result.get('elapsed_seconds', 0):.2f} seconds")
     if result.get("report_explanations"):
         report.paragraph(result["report_explanations"])
-
-    report.section("At a glance")
     findings = result.get("findings", [])
     rejected = result.get("rejected_findings", [])
     metadata = result.get("metadata", {})
-    apk = result.get("analysis_kind") == "apk"
-    if findings:
-        counts = {level: sum(finding.get("severity") == level for finding in findings)
-                  for level in ("critical", "high", "medium", "low", "info")}
-        severity = ", ".join(f"{count} {level}" for level, count in counts.items() if count)
-        report.paragraph(f"Findings to review  {len(findings)}" + (f" ({severity})" if severity else ""))
-        report.paragraph("Severity describes possible impact. Confidence describes how strongly the evidence supports the observation.")
-    else:
-        report.paragraph("The completed checks produced no findings.")
-    if apk:
-        evidence = result.get("evidence", {})
-        report.paragraph(f"Android package  {metadata.get('package_name') or 'Unavailable'}")
-        report.paragraph(f"Permissions requested  {len(evidence.get('permissions', []))}")
-        report.paragraph(_apk_coverage(evidence))
-
-    if steps := windows_scan_steps(result):
-        report.section("How this EXE was checked")
-        for title, detail in steps:
-            report.paragraph(f"{title}  |  {detail}")
+    evidence = result.get("evidence", {})
 
     if findings:
         report.section("Findings and what to check")
@@ -146,10 +114,8 @@ def make_pdf(result: dict) -> bytes:
     ):
         if key in metadata:
             report.paragraph(f"{label}  {metadata[key] if metadata[key] is not None else 'Unavailable'}")
-    for level in metadata.get("execution_levels", []):
-        report.paragraph(f"Requested Windows execution level  {level['level']}")
-    if apk:
-        _write_apk_evidence(report, evidence)
+    report.paragraph(_apk_coverage(evidence))
+    _write_apk_evidence(report, evidence)
     report.section("Methods and tools")
     report.paragraph(result.get("methodology") or "Review the analysis record for the methods used.")
     for name, version in display_tools(result.get("tools", {})).items():
@@ -177,12 +143,75 @@ def make_pdf(result: dict) -> bytes:
     report.section("Analysis limitations")
     for limitation in result.get("limitations", []):
         report.paragraph(limitation)
-    if result.get("analysis_kind") == "binary":
-        report.paragraph("Static evidence can be incomplete. Decompiled C-like pseudocode is a reconstruction.")
     report.paragraph("The displayed risk priority is an academic score and does not use CVSS.")
     report.finish()
     surface.finish()
     return buffer.getvalue()
+
+
+def _write_overview(report: _Page, result: dict) -> None:
+    metadata = result.get("metadata", {})
+    evidence = result.get("evidence", {})
+    findings = result.get("findings", [])
+
+    report.title("Security overview")
+    report.paragraph(_short_text(metadata.get("filename") or "Unnamed sample", 100), size=14)
+    if result.get("mode") == "ai":
+        explained = sum(bool(finding.get("plain_language")) for finding in findings)
+        report.paragraph(f"AI-assisted analysis. Codex explained {explained} of {len(findings)} findings in the detailed pages."
+                         if explained else "AI-assisted analysis. The report uses local rule explanations.")
+    elif result.get("mode") == "local":
+        report.paragraph("Local analysis. This run used no AI model.")
+    else:
+        report.paragraph("Analysis mode unavailable.")
+    if result.get("complete") is False:
+        report.paragraph("Partial inspection. See the technical details for what could be checked.", accent=True)
+
+    report.flow(("File inspected", "Evidence checked", "Review findings"))
+    report.section("What access does the Android app request?")
+    permissions = set(evidence.get("permissions", []))
+    if permissions:
+        report.paragraph(f"{len(permissions)} requested permissions", size=10, accent=True)
+    preferred = [name for name in ANDROID_PERMISSION_MEANINGS if name in permissions]
+    other = sorted(permissions - ANDROID_PERMISSION_MEANINGS.keys())
+    visible = (preferred + other)[:5]
+    for permission in visible:
+        name = permission.removeprefix("android.permission.").replace("_", " ").lower().capitalize()
+        meaning = ANDROID_PERMISSION_MEANINGS.get(permission, "See the full permissions list for the declared name.")
+        report.paragraph(f"{_short_text(name, 68)}. {meaning}", size=9)
+    if remaining := len(permissions) - len(visible):
+        report.paragraph(f"{remaining} more in the full permissions list.", size=9)
+    report.paragraph("The file lists requested access. Actual grants and use depend on the device and app behavior."
+                     if permissions else "This inspection recorded no requested permissions.", size=9)
+    report.section("What should I review?")
+    if not findings:
+        report.paragraph("The completed checks recorded no findings. Review any evidence or coverage limits on the following pages.")
+        return
+
+    counts = {level: sum(finding.get("severity") == level for finding in findings) for level in SEVERITY_RANK}
+    breakdown = ", ".join(f"{count} {level}" for level, count in counts.items() if count)
+    report.paragraph(f"{len(findings)} findings" + (f" ({breakdown})." if breakdown else "."))
+    ranked = sorted(findings, key=lambda item: SEVERITY_RANK.get(item.get("severity"), len(SEVERITY_RANK)))
+    categories = {}
+    for finding in ranked:
+        categories.setdefault(finding.get("rule_id") or finding.get("title"), finding)
+    for finding in list(categories.values())[:3]:
+        title = PLAIN_TITLES.get(finding.get("rule_id")) or finding.get("title") or "Finding"
+        report.paragraph(_short_text(title, 85), size=10, accent=True)
+        if (finding.get("rule_id") == "APK004" and finding.get("classification") == "Manifest observation"):
+            detail = ("Other apps can call these parts. If they handle private data or actions, "
+                      "check that they verify who is calling.")
+        else:
+            detail = finding_summary(finding) or "Open the details to see what was observed."
+        report.paragraph(_short_text(detail, 245), size=9)
+    report.paragraph("Severity describes possible impact. The detailed pages show confidence and evidence.", size=9)
+
+
+def _short_text(value: object, limit: int) -> str:
+    plain = " ".join(str(value).split())
+    if len(plain) <= limit:
+        return plain
+    return plain[:limit - 3].rsplit(" ", 1)[0] + "..."
 
 
 def _as_text(value: object) -> str:
@@ -283,7 +312,7 @@ def _write_finding(report: _Page, result: dict, finding: dict) -> None:
 
 
 class _Page:
-    """Small paginated Pycairo layout for textual evidence."""
+    """Small paginated Pycairo layout for the overview and technical evidence."""
 
     LEFT = 46
     RIGHT = 549
@@ -363,6 +392,31 @@ class _Page:
             self.y += size + 4
             self._text(line, size, self.LEFT, self.y, serif=serif, accent=accent)
         self.y += 5
+
+    def flow(self, steps: tuple[str, str, str]) -> None:
+        self._reserve(52)
+        gap = 18
+        width = (self.RIGHT - self.LEFT - 2 * gap) / 3
+        top = self.y + 6
+        for index, label in enumerate(steps):
+            x = self.LEFT + index * (width + gap)
+            self.context.set_source_rgb(0.93, 0.88, 0.81)
+            self.context.rectangle(x, top, width, 31)
+            self.context.fill()
+            self._text(f"{index + 1}.  {label}", 10, x + 9, top + 19)
+            if index < len(steps) - 1:
+                start = x + width + 3
+                tip = start + gap - 6
+                center = top + 15.5
+                self.context.set_source_rgb(0.59, 0.29, 0.16)
+                self.context.set_line_width(1)
+                self.context.move_to(start, center)
+                self.context.line_to(tip, center)
+                self.context.move_to(tip - 3.5, center - 3.5)
+                self.context.line_to(tip, center)
+                self.context.line_to(tip - 3.5, center + 3.5)
+                self.context.stroke()
+        self.y += 42
 
     def title(self, text: str) -> None:
         self.paragraph(text, size=35, serif=True)

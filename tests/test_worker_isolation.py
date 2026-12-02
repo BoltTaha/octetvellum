@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from engines.ghidra_engine import _probe_isolation, _sandbox_prefix
+from engines.isolation import _probe_isolation, _sandbox_prefix
 
 
 def test_worker_uses_offline_namespace_and_readonly_input(tmp_path):

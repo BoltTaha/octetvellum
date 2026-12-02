@@ -81,7 +81,7 @@ def apk_bytes(*, risky=True, utf8=True):
 def test_apk_manifest_and_observations(tmp_path, utf8):
     path = tmp_path / "classroom.apk"
     path.write_bytes(apk_bytes(utf8=utf8))
-    result = analyze(path, demo_upload=True)
+    result = analyze(path)
     assert result["metadata"]["package_name"] == "org.octetvellum.classroom"
     assert result["metadata"]["target_sdk"] == "33"
     assert result["evidence"]["permissions"] == ["android.permission.INTERNET"]
@@ -94,9 +94,9 @@ def test_apk_manifest_and_observations(tmp_path, utf8):
 def test_corrected_apk_has_no_manifest_observations(tmp_path):
     path = tmp_path / "corrected.apk"
     path.write_bytes(apk_bytes(risky=False))
-    assert analyze(path, demo_upload=True)["findings"] == []
+    assert analyze(path)["findings"] == []
     with pytest.raises(DemoError, match="pinned Appium ApiDemos"):
-        analyze(path, mode="ai", consent=True, demo_upload=True)
+        analyze(path, mode="ai", consent=True)
 
 
 def test_apk_code_evidence_uses_reconstructed_line_numbers():
@@ -137,7 +137,6 @@ def test_android_ai_rejects_unmatched_claim_and_keeps_verified_evidence(tmp_path
     unmatched = dict(matching, rule_id="APK005")
 
     def review(path, job, evidence, **options):
-        assert options["android_rules"]
         assert path.parent == job
         assert "observations" in evidence and "classes" not in evidence
         return [matching, unmatched], {"version": "test"}
@@ -148,17 +147,23 @@ def test_android_ai_rejects_unmatched_claim_and_keeps_verified_evidence(tmp_path
     assert len(reviewed["rejected_findings"]) == 1
 
 
-def test_demo_rejects_legacy_extensions_and_renamed_elf(tmp_path):
-    for extension in (".elf", ".dll", ".php"):
-        with pytest.raises(DemoError, match=r"Windows \.exe or Android \.apk"):
-            analyze(tmp_path / f"sample{extension}", demo_upload=True)
-    path = tmp_path / "renamed.exe"
-    fixture = Path(__file__).resolve().parents[1] / "samples/bin/vulnerable.elf"
-    if not fixture.is_file():
-        pytest.skip("Build the ELF fixture to verify content-based rejection.")
-    path.write_bytes(fixture.read_bytes())
-    with pytest.raises(DemoError, match="Windows PE executable"):
-        analyze(path, demo_upload=True)
+@pytest.mark.parametrize("extension", [".exe", ".elf", ".dll", ".php", ".zip"])
+def test_analysis_rejects_non_apk_extensions(tmp_path, extension):
+    path = tmp_path / f"sample{extension}"
+    path.write_bytes(apk_bytes())
+    with pytest.raises(DemoError, match=r"Android \.apk"):
+        analyze(path)
+
+
+def test_analysis_rejects_non_apk_contents_and_oversized_inputs(tmp_path):
+    path = tmp_path / "sample.apk"
+    path.write_bytes(b"MZ")
+    with pytest.raises(DemoError, match="ZIP file header"):
+        analyze(path)
+    with path.open("wb") as stream:
+        stream.truncate(64 * 1024 ** 2 + 1)
+    with pytest.raises(DemoError, match="at most 64 MiB"):
+        analyze(path)
 
 
 def test_plain_zip_cannot_be_uploaded_as_apk(tmp_path):
@@ -166,4 +171,4 @@ def test_plain_zip_cannot_be_uploaded_as_apk(tmp_path):
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("readme.txt", "ordinary ZIP file")
     with pytest.raises(DemoError, match="exactly one AndroidManifest.xml"):
-        analyze(path, demo_upload=True)
+        analyze(path)

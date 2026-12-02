@@ -8,10 +8,10 @@ third_party/*
 __pycache__/
 .pytest_cache/
 *.py[cod]
-samples/build/*
-!samples/build/sha256.json
-samples/downloads/*.apk
-/Test/**/*.apk
+*.apk
+*.exe
+*.dll
+*.elf
 /output/pdf/*_Security_Assessment.pdf
 !/output/pdf/Eventora_Planner_Security_Assessment.pdf
 /output/*.bundle

@@ -11,9 +11,8 @@ from streamlit.proto.Common_pb2 import FileURLs
 from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
 from streamlit.testing.v1 import AppTest
 
-from engines.ghidra_engine import ghidra_status
 import run_history
-from run_history import list_runs, load_result
+from run_history import list_runs, load_result, save_run
 from test_apk import apk_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,12 +27,9 @@ def analyze_upload(filename, content, *, local_only=False, expected_status="Comp
     payload = UploadedFile(UploadedFileRec("fixture", filename, "application/octet-stream", content), FileURLs())
     with patch.object(st, "file_uploader", return_value=payload) as uploader:
         app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=10).run()
-        app.button(key="hero_new").click().run()
-        assert uploader.call_args.kwargs["type"] == ["exe", "apk"]
+        assert uploader.call_args.kwargs["type"] == ["apk"]
         if local_only:
-            assert [radio.options for radio in app.radio if radio.label == "Analysis mode"] == [["Local static analysis"]]
-        assert next(button for button in app.button if button.label == "Start analysis").disabled
-        app.checkbox[0].check().run()
+            assert not any(radio.label == "Analysis mode" for radio in app.radio)
         next(button for button in app.button if button.label == "Start analysis").click().run()
         job = app.session_state["job"]
         if job.status == "Running":
@@ -65,33 +61,14 @@ def assert_report_controls(app):
     }
 
 
-def test_dashboard_runs_real_local_analysis_from_upload():
-    status = ghidra_status()
-    if not status["available"]:
-        pytest.skip(status["detail"])
-    sample = ROOT / "samples/bin/vulnerable.exe"
-    if not sample.is_file():
-        pytest.skip("Build the MinGW classroom fixture with ./samples/build.sh mingw.")
-    # Pad the classroom PE past both previous limits without changing its code.
-    upload_size = 24 * 1024 * 1024
-    content = sample.read_bytes().ljust(upload_size, b"\0")
-    app, result = analyze_upload(sample.name, content)
-    assert result["metadata"]["size"] == upload_size
-    assert {item["rule_id"] for item in result["findings"]} == {f"R{number:03d}" for number in range(1, 7)}
-    assert any(fn["pseudocode"] and fn["instructions"] for fn in result["evidence"]["functions"])
-    next(button for button in app.button if button.label == "Open evidence explorer").click().run()
-    assert app.title[0].value == "Reverse engineering explorer"
-    assert any(element.label == "How this EXE was checked" for element in app.expander)
-    count = len(result["evidence"]["functions"])
-    assert any(f"Ghidra identified {count} functions" in element.value for element in app.caption)
-    app.sidebar.radio(key="page").set_value("Vulnerability Dashboard").run()
-    assert any(element.label == "Rule coverage" for element in app.expander)
-    assert any("strcpy(" in element.value for element in app.code)
-    next(button for button in app.button if button.label == "Open recovered code").click().run()
-    assert app.title[0].value == "Reverse engineering explorer"
-    assert any(code.proto.language == "c" for code in app.get("code"))
-    assert_report_controls(app)
-    assert any("Codex runs only during an opted-in AI analysis" in element.value for element in app.caption)
+def test_home_screen_accepts_only_apk():
+    payload = UploadedFile(UploadedFileRec("fixture", "sample.exe", "application/octet-stream", b"MZ"), FileURLs())
+    with patch.object(st, "file_uploader", return_value=payload) as uploader:
+        app = AppTest.from_file(str(ROOT / "app.py")).run()
+        assert app.title[0].value == "New analysis"
+        assert uploader.call_args.kwargs["type"] == ["apk"]
+        assert next(button for button in app.button if button.label == "Start analysis").disabled
+        assert any("Android APK" in error.value for error in app.error)
 
 
 def test_dashboard_runs_local_apk_manifest_analysis_from_upload():
@@ -136,7 +113,10 @@ def test_saved_runs_reopen_in_fresh_session_without_analysis():
 
     with patch("workflow.analyze", side_effect=AssertionError("A saved run must not start an analysis")) as analyzer:
         fresh = AppTest.from_file(str(ROOT / "app.py"), default_timeout=10).run()
-        fresh.button(key="hero_saved").click().run()
+        save_run(dict(runs[-1], id="old-exe", filename="legacy.exe", format="EXE"), {})
+        fresh.sidebar.radio(key="page").set_value("Saved Runs").run()
+        assert "legacy.exe" not in str(fresh.dataframe[0].value)
+        assert any(run["id"] == "old-exe" for run in list_runs())
         assert not fresh.exception
         assert "failed.apk" in str(fresh.dataframe[0].value)
         assert not any(button.label == "Open evidence" for button in fresh.button)
@@ -165,8 +145,7 @@ def test_rebranded_dashboard_opens_legacy_history(tmp_path, monkeypatch):
     monkeypatch.setattr(run_history, "ROOT", tmp_path)
 
     fresh = AppTest.from_file(str(ROOT / "app.py")).run()
-    assert any("<h1>OctetVellum</h1>" in element.value for element in fresh.markdown)
-    fresh.button(key="hero_saved").click().run()
+    fresh.sidebar.radio(key="page").set_value("Saved Runs").run()
     assert "legacy.apk" in str(fresh.dataframe[0].value)
     next(button for button in fresh.button if button.label == "Open evidence").click().run()
     assert "android.permission.INTERNET" in str(fresh.dataframe[0].value)
