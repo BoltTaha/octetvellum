@@ -19,6 +19,16 @@ cd octetvellum
 
 Open [http://127.0.0.1:8501](http://127.0.0.1:8501) if the browser stays closed. Use `./run.sh --no-browser` to start it without opening a browser. Local setup installs Java and a checksum-pinned JADX bridge. Codex and Node.js are optional.
 
+### Windows via WSL 2
+
+The setup and sandboxed JADX worker require Linux. On an x86-64 Windows PC, use Ubuntu 24.04 inside WSL 2. This route has not been tested end to end on Windows.
+
+1. In Administrator PowerShell, run `wsl --install -d Ubuntu-24.04`. Restart if prompted, then check that Ubuntu shows version 2 in `wsl -l -v`.
+2. Open the Ubuntu terminal, run `cd ~`, then follow the Linux install commands above through `./run.sh --check-local`. Keep the clone in the Ubuntu home directory.
+3. If the readiness check passes, run `./run.sh --no-browser` and open [http://localhost:8501](http://localhost:8501) in your Windows browser.
+
+[Install Ubuntu on WSL 2](https://documentation.ubuntu.com/wsl/latest/guides/install-ubuntu-wsl2/) · [Access a WSL app from Windows](https://learn.microsoft.com/en-us/windows/wsl/networking)
+
 ## Analyze an APK
 
 1. In **New Analysis**, attach an authorized `.apk` up to **64 MiB** and click **Start analysis**.

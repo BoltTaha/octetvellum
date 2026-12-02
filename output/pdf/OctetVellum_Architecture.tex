@@ -21,6 +21,17 @@
 {\Huge\bfseries From APK to evidence\par}
 A presentation guide for the APK-only release.
 
+\section*{Why the name OctetVellum?}
+\textbf{Pronunciation} \emph{OCK-tet VEL-um}.
+
+An \textbf{octet} is a group of eight bits. It represents the raw bytes
+of the Android package. \textbf{Vellum} is a fine writing material used
+for manuscripts. It represents the readable record created from the scan.
+The name describes the project in two words. It turns APK bytes into
+a report that people can read, check, and share.
+\href{https://csrc.nist.gov/glossary/term/octet}{NIST octet definition}
+\enspace\href{https://www.merriam-webster.com/dictionary/vellum}{Vellum definition}
+
 \section*{What happens after I attach the file?}
 Attach an Android APK you have permission to inspect. Select \textbf{Start analysis}.
 OctetVellum reads the file on your computer, collects evidence, and produces a
@@ -55,6 +66,10 @@ reachability and impact still need separate verification.
 \newpage
 \badge{OCTETVELLUM / LOCAL PIPELINE}
 \section*{How OctetVellum opens and decompiles an APK}
+An APK is a ZIP-format package. Android packaging puts declarations in
+\path{AndroidManifest.xml}, bytecode in \path{classes.dex} or numbered
+DEX files, and native libraries in \path{lib/}. OctetVellum reads
+these selected parts without extracting and launching the app.
 
 \begin{enumerate}
 \item \textbf{Validate the upload.} The app accepts an APK up to 64 MiB.
@@ -122,22 +137,38 @@ specific manifest or code evidence, explicit checks, and a saved report
 that can be compared with another run. Optional model claims have an
 evidence-validation trail.
 
+\newpage
+\badge{OCTETVELLUM / PROJECT FILES}
 \section*{Find the relevant code}
 \begin{tabularx}{\linewidth}{@{}p{.45\linewidth}X@{}}
 \toprule
 File & Role\\
 \midrule
-\path{app.py}, \path{workflow.py} & Upload, job stages, mode, and evidence validation\\
+\path{app.py}, \path{workflow.py} & Upload, job stages, mode selection, and claim validation against local observations\\
 \path{engines/apk.py} & APK validation, manifest decoding and six checks\\
 \path{engines/jadx_engine.py}, \path{engines/ExportAndroidSource.java} & Restricted DEX worker and limited class export\\
+\path{engines/isolation.py} & Network and filesystem restrictions for the local worker\\
 \path{engines/rea_engine.py}, \path{engines/codex_engine.py} & Optional inventory and review\\
 \path{run_history.py}, \path{reporting/} & Saved results, comparison, and PDF, JSON, and code exports\\
 \bottomrule
 \end{tabularx}
+
+\section*{Local copy and GitHub}
+Run \path{./run.sh} from the project folder. It starts the files already on
+your computer. GitHub stores a published snapshot of the project. A GitHub
+update reaches a machine when the checkout or local folder is updated.
+The APK-only release opens directly to \textbf{New Analysis}.
+Your installed Java/JADX tools and saved scan database can be reused.
 
 \section*{Live demo}
 Attach an authorized APK and start a local scan. Show one manifest permission,
 the saved class count, and a finding's evidence. Open the PDF overview.
 If a second scan is available, compare the results. Use a separate, eligible
 Appium run if you want to demonstrate the optional AI feature.
+
+\section*{A short answer for the viva}
+\emph{Octet means eight bits, and vellum represents the readable record.
+We open the APK, recover the available evidence, apply local checks,
+and show exactly what supports each finding. AI is an optional reviewer
+for the pinned classroom sample. Downloading the PDF is a local step.}
 \end{document}
