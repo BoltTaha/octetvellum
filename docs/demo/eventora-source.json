@@ -1,0 +1,26 @@
+{
+  "repository": "BoltTaha/eventora-planner",
+  "commit": "bc2cbda87726de264ca30a20d537170d0a738105",
+  "apk_sha256": "3f0e39cb93f8068d37302105d40473666788a5356b9f564ee1a355689f0fc49b",
+  "application_id": "com.example.eventora_planner",
+  "build_file": "android/app/build.gradle.kts",
+  "manifest_file": "android/app/src/main/AndroidManifest.xml",
+  "activity_file": "android/app/src/main/kotlin/com/example/eventora_planner/MainActivity.kt",
+  "activity_code": "package com.example.eventora_planner\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity : FlutterActivity()\n",
+  "permissions": [
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.SCHEDULE_EXACT_ALARM",
+    "android.permission.RECEIVE_BOOT_COMPLETED"
+  ],
+  "components": [
+    {"type": "activity", "name": "com.example.eventora_planner.MainActivity", "exported": "true"},
+    {"type": "receiver", "name": "com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver", "exported": "true"},
+    {"type": "receiver", "name": "com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver", "exported": "true"}
+  ],
+  "assets": {
+    "lib/assets/Reminders.png": "ffbd0756786d1b2fc254de6572274ae64bf05585",
+    "lib/assets/notify.png": "66d3baf97560b615e708e7ae377f330c40a831ed",
+    "lib/assets/schedule.png": "616b9db0346a30424c80874cc68525eb225c8423"
+  },
+  "dart_files": 23
+}

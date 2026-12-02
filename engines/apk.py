@@ -1,0 +1,339 @@
+"""Read bounded Android manifests and report security-relevant declarations."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import struct
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+from functools import lru_cache
+
+from engines.jadx_engine import JADX_VERSION, decompile_apk
+from engines.process import ProcessCancelled, ProcessError
+from security import redact_analysis
+from security.risk_assessment import risk_score
+
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+NO_STRING = 0xFFFFFFFF
+MAX_MANIFEST_SIZE = 2 * 1024 * 1024
+MAX_DECODED_TEXT = 4 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 20_000
+MAX_ELEMENTS = 4096
+COMPONENT_TYPES = {"activity", "activity-alias", "service", "receiver", "provider"}
+PERMISSION_LITERAL = re.compile(r'"(android\.permission\.[A-Z0-9_]+)"|\b(?:android\.)?Manifest\.permission\.([A-Z0-9_]+)\b')
+PERMISSION_CALL = re.compile(r"\b(requestPermissions|checkSelfPermission|checkCallingPermission|enforceCallingPermission)\s*\(")
+DIGEST_CALL = re.compile(r'\bjava\.security\.MessageDigest\.getInstance\(\s*"(MD5|SHA-?1)"', re.I)
+WEBVIEW_DEBUG_CALL = re.compile(r"\s*(android\.webkit\.)?WebView\.setWebContentsDebuggingEnabled\(\s*true\s*\)\s*;\s*")
+WEBVIEW_IMPORT = re.compile(r"^\s*import android\.webkit\.WebView;\s*$", re.MULTILINE)
+APK_RULES = ("APK001", "APK002", "APK003", "APK004", "APK005", "APK006")
+
+
+class ApkError(ValueError):
+    """The package or manifest could not be inspected safely."""
+
+
+def _string_pool(chunk: memoryview, header_size: int):
+    count, styles, flags, start, styles_start = struct.unpack_from("<IIIII", chunk, 8)
+    end = styles_start or len(chunk)
+    if header_size < 28 or not header_size + 4 * (count + styles) <= start <= end <= len(chunk):
+        raise ApkError("Invalid Android manifest string pool.")
+    utf8 = bool(flags & 0x100)
+
+    def length(offset: int, width: int) -> tuple[int, int]:
+        if offset + width > end:
+            raise ApkError("Truncated Android manifest string length.")
+        value = int.from_bytes(chunk[offset:offset + width], "little")
+        offset += width
+        flag = 1 << (8 * width - 1)
+        if value & flag:
+            if offset + width > end:
+                raise ApkError("Truncated Android manifest string length.")
+            value = ((value & (flag - 1)) << (7 if utf8 else 16)) | int.from_bytes(chunk[offset:offset + width], "little")
+            offset += width
+        return value, offset
+
+    @lru_cache(maxsize=4096)
+    def get(index: int) -> str:
+        if index == NO_STRING:
+            return ""
+        if index >= count:
+            raise ApkError("Invalid Android manifest string reference.")
+        offset = start + struct.unpack_from("<I", chunk, header_size + index * 4)[0]
+        if utf8:
+            _, offset = length(offset, 1)
+            size, offset = length(offset, 1)
+        else:
+            chars, offset = length(offset, 2)
+            size = chars * 2
+        width = 1 if utf8 else 2
+        stop = offset + size
+        if stop + width > end or chunk[stop:stop + width] != b"\x00" * width:
+            raise ApkError("Invalid Android manifest string boundary.")
+        return bytes(chunk[offset:stop]).decode("utf-8" if utf8 else "utf-16-le")
+
+    return get
+
+
+def _manifest_element(chunk: memoryview, header_size: int, string) -> ET.Element:
+    ns, name, start, attr_size, count = struct.unpack_from("<IIHHH", chunk, header_size)
+    start += header_size
+    if start < header_size + 20 or attr_size < 20 or start + attr_size * count > len(chunk):
+        raise ApkError("Invalid Android manifest attribute table.")
+    if count > 256:
+        raise ApkError("The Android manifest exceeds the supported attributes per element.")
+    namespace = string(ns)
+    element = ET.Element(f"{{{namespace}}}{string(name)}" if namespace else string(name))
+    for index in range(count):
+        ns, key, raw, size, _, kind, value = struct.unpack_from("<IIIHBBI", chunk, start + attr_size * index)
+        if size < 8:
+            raise ApkError("Invalid Android manifest typed attribute.")
+        if raw != NO_STRING or kind == 3:
+            parsed = string(raw if raw != NO_STRING else value)
+        elif kind == 0x12:
+            parsed = "true" if value else "false"
+        elif kind in (0x10, 0x11):
+            parsed = str(value)
+        else:
+            parsed = "@unresolved"
+        namespace = string(ns)
+        attribute = f"{{{namespace}}}{string(key)}" if namespace else string(key)
+        if attribute in element.attrib:
+            raise ApkError("Duplicate Android manifest attribute.")
+        element.set(attribute, parsed)
+    return element
+
+
+def _read_manifest(raw: bytes) -> ET.Element:
+    data = memoryview(raw)
+    root = None
+    parents = []
+    resolve_string = None
+    decoded_text = 0
+    element_count = 0
+
+    def string(index: int) -> str:
+        nonlocal decoded_text
+        value = resolve_string(index)
+        decoded_text += len(value)
+        if decoded_text > MAX_DECODED_TEXT:
+            raise ApkError("The Android manifest exceeds the supported decoded text size.")
+        return value
+
+    try:
+        kind, offset, size = struct.unpack_from("<HHI", data)
+        if kind != 3 or not 8 <= offset < size == len(data):
+            raise ApkError("Expected a compiled Android binary XML manifest.")
+        while offset < size:
+            kind, header_size, chunk_size = struct.unpack_from("<HHI", data, offset)
+            if not 8 <= header_size <= chunk_size <= size - offset:
+                raise ApkError("Invalid Android manifest chunk boundary.")
+            chunk = data[offset:offset + chunk_size]
+            if kind == 1 and resolve_string is None and root is None:
+                resolve_string = _string_pool(chunk, header_size)
+            elif kind in (0x102, 0x103):
+                if resolve_string is None or header_size < 16:
+                    raise ApkError("Invalid Android manifest XML node.")
+                if kind == 0x102:
+                    element_count += 1
+                    if element_count > MAX_ELEMENTS or len(parents) >= 64:
+                        raise ApkError("The Android manifest exceeds the supported XML complexity.")
+                    element = _manifest_element(chunk, header_size, string)
+                    if parents:
+                        parents[-1].append(element)
+                    elif root is None:
+                        root = element
+                    else:
+                        raise ApkError("The Android manifest has multiple root elements.")
+                    parents.append(element)
+                else:
+                    ns, name = struct.unpack_from("<II", chunk, header_size)
+                    namespace = string(ns)
+                    tag = f"{{{namespace}}}{string(name)}" if namespace else string(name)
+                    if not parents or parents[-1].tag != tag:
+                        raise ApkError("Unbalanced Android manifest XML nodes.")
+                    parents.pop()
+            offset += chunk_size
+    except (struct.error, UnicodeError) as exc:
+        raise ApkError("Malformed Android binary XML manifest.") from exc
+    if parents or root is None or root.tag != "manifest" or not root.get("package"):
+        raise ApkError("The APK does not declare a valid Android manifest package.")
+    return root
+
+
+def _open_package(raw: bytes) -> tuple[ET.Element, list[str], list[str]]:
+    if not raw.startswith(b"PK\x03\x04"):
+        raise ApkError("An APK must begin with a ZIP file header.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as apk:
+            entries = apk.infolist()
+            if len(entries) > MAX_ARCHIVE_ENTRIES:
+                raise ApkError("The APK exceeds the supported archive entry count.")
+            manifests = [item for item in entries if item.filename == "AndroidManifest.xml"]
+            if len(manifests) != 1:
+                raise ApkError("An APK must contain exactly one AndroidManifest.xml.")
+            manifest = manifests[0]
+            if manifest.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ApkError("The Android manifest uses an unsupported APK compression method.")
+            if not 0 < manifest.file_size <= MAX_MANIFEST_SIZE:
+                raise ApkError("The Android manifest must be nonempty and at most 2 MiB expanded.")
+            with apk.open(manifest) as stream:
+                content = stream.read(MAX_MANIFEST_SIZE + 1)
+            if len(content) != manifest.file_size:
+                raise ApkError("The Android manifest size does not match the package entry.")
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, zlib.error) as exc:
+        raise ApkError("The APK archive or its manifest cannot be read.") from exc
+    dex = [item.filename for item in entries if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", item.filename)]
+    if len(dex) != len(set(dex)):
+        raise ApkError("The APK contains duplicate DEX entries.")
+    abis = sorted({item.filename.split("/")[1] for item in entries if re.fullmatch(r"lib/[A-Za-z0-9_-]+/[^/]+\.so", item.filename)})
+    return _read_manifest(content), sorted(dex), abis
+
+
+def _finding(rule, title, severity, cwe, location, detail, remediation):
+    evidence_id = "apk:" + hashlib.sha256(f"{rule}:{location}".encode()).hexdigest()[:24]
+    return {
+        "rule_id": rule, "title": title, "severity": severity, "cwe": cwe, "confidence": "high",
+        "evidence_strength": "strong", "classification": "Manifest observation", "source": "Local rule",
+        "target": location, "explanation": detail, "remediation": remediation,
+        "limitations": "The finding describes a manifest declaration. It does not establish runtime behavior.",
+        "risk_score": risk_score(severity, "high", "strong", severity),
+        "evidence": [{"kind": "Android manifest", "detail": detail, "id": evidence_id, "location": location}],
+    }
+
+
+def _source_evidence(classes, components):
+    references = []
+    findings = []
+    class_names = {row["name"] for row in classes}
+    for component in components:
+        if component["resolved_name"] in class_names:
+            component["source_class"] = component["resolved_name"]
+    for row in classes:
+        webview_imported = bool(WEBVIEW_IMPORT.search(row["code"]))
+        for number, line in enumerate(row["code"].splitlines(), 1):
+            if line.lstrip().startswith(("//", "/*", "*")):
+                continue
+            api = PERMISSION_CALL.search(line)
+            for permission in sorted({first or f"android.permission.{second}" for first, second in PERMISSION_LITERAL.findall(line)}):
+                if len(references) < 300:
+                    references.append({"permission": permission, "class": row["name"], "line": number,
+                                       "reference": f"{api[1]} on the same line" if api else "Literal or constant",
+                                       "snippet": line.strip()[:360]})
+            if len(findings) >= 30:
+                continue
+            target = f"{row['name']}:{number}"
+            webview = WEBVIEW_DEBUG_CALL.fullmatch(line)
+            if webview and (webview[1] or webview_imported):
+                finding = _finding("APK006", "WebView debugging enabled in recovered code", "low", "CWE-489", target,
+                                   "A recovered line explicitly enables debugging for the app's embedded browser.",
+                                   "Remove the call from release builds or restrict it to debug-only code.")
+            elif call := DIGEST_CALL.search(line):
+                finding = _finding("APK005", "Deprecated digest referenced", "low", "CWE-327", target,
+                                   f"Recovered code references MessageDigest.getInstance with {call[1]}.",
+                                   "If the digest protects security-sensitive data, migrate to an appropriate modern primitive.")
+            else:
+                continue
+            finding.update(classification="Code observation", confidence="medium",
+                           limitations="A reconstructed line shows a static signal. Its build conditions, security-sensitive use and runtime reachability require review.",
+                           risk_score=risk_score("low", "medium", "strong", "low"))
+            finding["evidence"][0].update(kind="Reconstructed Java", source_class=row["name"], line=number, detail=line.strip()[:360])
+            findings.append(finding)
+    return references, findings
+
+
+def analyze_apk(raw, filename, log, started=None, *, cancel=None) -> dict:
+    started = time.monotonic() if started is None else started
+    log("Manifest inspection", "Reading the compiled Android manifest without installing the APK.")
+    manifest, dex, abis = _open_package(raw)
+    app = manifest.find("application")
+    sdk = manifest.find("uses-sdk")
+    target_text = sdk.get(f"{ANDROID}targetSdkVersion") if sdk is not None else None
+    target = int(target_text) if target_text and re.fullmatch(r"[0-9]{1,5}", target_text) else None
+    permissions = sorted({element.get(f"{ANDROID}name") for element in manifest
+                          if element.tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m")
+                          and element.get(f"{ANDROID}name")})
+    settings = {key: app.get(f"{ANDROID}{key}") if app is not None else None
+                for key in ("debuggable", "allowBackup", "usesCleartextTraffic", "networkSecurityConfig")}
+    components = []
+    findings = []
+    log("Manifest rules", "Checking declared package settings and exported components.")
+    if settings["debuggable"] == "true":
+        findings.append(_finding("APK001", "Debugging enabled", "medium", "CWE-489", "AndroidManifest.xml · application@debuggable",
+                                 "The manifest explicitly enables application debugging.", "Disable debugging in release builds."))
+    if settings["usesCleartextTraffic"] == "true" and not settings["networkSecurityConfig"] and (target is None or target < 38):
+        findings.append(_finding("APK002", "Cleartext traffic enabled in manifest", "medium", "CWE-319",
+                                 "AndroidManifest.xml · application@usesCleartextTraffic",
+                                 "The application declares support for cleartext traffic. No network traffic was observed.",
+                                 "Use HTTPS and configure an Android Network Security Configuration."))
+    if settings["allowBackup"] == "true":
+        findings.append(_finding("APK003", "Backup enabled in manifest", "low", None, "AndroidManifest.xml · application@allowBackup",
+                                 "The application explicitly allows Android backup. The data covered depends on platform and backup rules.",
+                                 "Review backup rules and exclude sensitive data."))
+    if app is not None:
+        for item in app:
+            if item.tag not in COMPONENT_TYPES:
+                continue
+            name = item.get(f"{ANDROID}name", "Unnamed component")
+            exported = item.get(f"{ANDROID}exported")
+            permission = item.get(f"{ANDROID}permission", app.get(f"{ANDROID}permission"))
+            package = manifest.get("package")
+            resolved = package + name if name.startswith(".") else f"{package}.{name}" if "." not in name else name
+            components.append({"type": item.tag, "name": name, "resolved_name": resolved, "exported": exported, "permission": permission})
+            launcher = any(category.get(f"{ANDROID}name") == "android.intent.category.LAUNCHER"
+                           for category in item.findall("intent-filter/category"))
+            provider_protected = item.tag == "provider" and any(item.get(f"{ANDROID}{key}") for key in ("readPermission", "writePermission"))
+            if exported == "true" and not permission and not launcher and not provider_protected:
+                finding = _finding("APK004", "Exported component without a declared permission", "low", None,
+                                   f"AndroidManifest.xml · {item.tag} {name}",
+                                   "The component is explicitly exported and lacks a component or application permission declaration.",
+                                   "Review the component's intended callers and add access controls where required.")
+                finding["evidence"][0]["component"] = resolved
+                findings.append(finding)
+    limitations = [
+        "Manifest permissions record declarations. Code references are static and cannot establish runtime permission grants, actual use or reachability.",
+        "Java-like output is reconstructed from DEX. Obfuscation, decompiler errors, bundled native code and dynamic code can limit coverage.",
+    ]
+    classes, coverage = [], None
+    if dex:
+        log("Android decompilation", "Recovering Java-like code from DEX in the isolated JADX worker.")
+        try:
+            classes, coverage = decompile_apk(raw, dex, manifest.get("package"),
+                                             (row["resolved_name"] for row in components), cancel=cancel)
+        except ProcessCancelled:
+            raise
+        except ProcessError as error:
+            limitations.append(f"Android code unavailable. {error}")
+        except (OSError, RuntimeError, zipfile.BadZipFile, ValueError, zlib.error):
+            limitations.append("Android code unavailable. The DEX archive or worker output could not be read safely.")
+    else:
+        limitations.append("No standard DEX entries were present.")
+    log("Android code evidence", "Checking permission literals and selected security-relevant code references.")
+    references, code_findings = _source_evidence(classes, components)
+    recovered_names = {row["name"] for row in classes}
+    for finding in findings:
+        anchor = finding["evidence"][0]
+        if anchor.get("component") in recovered_names:
+            anchor["source_class"] = anchor["component"]
+    findings.extend(code_findings)
+    if coverage and (coverage["omitted"] or coverage["errors"]):
+        limitations.append(f"JADX reported {coverage['total']} top-level classes, {coverage['omitted']} omitted classes and {coverage['errors']} decompiler errors.")
+    if len(references) == 300 or len(code_findings) == 30:
+        limitations.append("Android code-evidence output is limited to 300 permission references and 30 code observations.")
+    log("Report generation", f"Preparing the APK report with {len(findings)} observations.")
+    return redact_analysis({
+        "schema_version": 1, "analysis_kind": "apk", "mode": "local", "complete": bool(classes),
+        "metadata": {"filename": filename, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                     "format": "APK", "package_name": manifest.get("package"), "target_sdk": target_text,
+                     "min_sdk": sdk.get(f"{ANDROID}minSdkVersion") if sdk is not None else None},
+        "tools": {"Android manifest reader": "Project code", **({"REA-pinned JADX engine": JADX_VERSION} if coverage else {})},
+        "evidence": {"permissions": permissions, "components": components, "settings": settings,
+                     "dex_entries": dex, "native_abis": abis, "limitations": limitations,
+                     "classes": classes, "code_coverage": coverage, "permission_references": references},
+        "findings": findings, "local_findings": findings, "rejected_findings": [],
+        "methodology": "Offline compiled manifest and DEX analysis with bounded JADX code recovery and independent rules. The APK is never installed or executed.",
+        "limitations": limitations, "elapsed_seconds": round(time.monotonic() - started, 3),
+    })

@@ -1,0 +1,67 @@
+rules:
+  - id: PHP001
+    languages: [php]
+    severity: WARNING
+    message: A credential-named variable receives a nonempty quoted literal.
+    patterns:
+      - pattern: $NAME = $VALUE;
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: '(?i)^\$?(?:\w*(?:password|passwd|api_?key|client_?secret|auth_?token)\w*|pwd)$'
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: '^(?:"(?:[^"\\]|\\.)+"|''(?:[^''\\]|\\.)+'')$'
+
+  - id: PHP002
+    languages: [php]
+    severity: WARNING
+    message: HTTP request data reaches PHP output without a recognized HTML encoder.
+    mode: taint
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+    pattern-sanitizers:
+      - pattern: htmlspecialchars(...)
+        exact: true
+      - pattern: htmlentities(...)
+        exact: true
+    pattern-sinks:
+      - pattern: echo ...;
+      - pattern: print $OUTPUT;
+
+  - id: PHP003
+    languages: [php]
+    severity: WARNING
+    message: MD5 or SHA-1 hashes a value with a security-sensitive name.
+    patterns:
+      - pattern-either:
+          - pattern: md5($VALUE, ...)
+          - pattern: sha1($VALUE, ...)
+          - pattern: hash("md5", $VALUE, ...)
+          - pattern: hash("sha1", $VALUE, ...)
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: '(?i)^\$?(?:\w*(?:password|passwd|credential|token|signature)\w*|pwd)$'
+
+  - id: PHP004
+    languages: [php]
+    severity: ERROR
+    message: HTTP request data reaches a database query argument.
+    mode: taint
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+    pattern-sinks:
+      - patterns:
+          - pattern: mysqli_query($DB, $QUERY, ...)
+          - focus-metavariable: $QUERY
+      - patterns:
+          - pattern: $DB->query($QUERY, ...)
+          - focus-metavariable: $QUERY
+      - patterns:
+          - pattern: $DB->exec($QUERY, ...)
+          - focus-metavariable: $QUERY

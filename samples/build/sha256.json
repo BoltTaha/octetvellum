@@ -1,0 +1,11 @@
+{
+  "1b94563a2aa94de797b74996e36fe21a903bc91be282395b95d7330979e87aef": "samples/bin/vulnerable.exe",
+  "630234b472bd07ba401fc9209ba6b980030e668c366d9c12cfe5af3180834762": "samples/bin/supplemental/vulnerable.exe",
+  "72c29e2caf8c0182b6a342cf8fb0de827dda38d53d920acc3173ccb76c02a38c": "samples/bin/supplemental/corrected.exe",
+  "869c0269aa5114779d86d1c06f7ba9f8291f0225058be53a4714704ecc5931bd": "samples/bin/corrected.elf",
+  "923eb1727ab2a9ff9fd40c5775da76fa01634988690220e91cefeebee0c2fb89": "samples/bin/negative.elf",
+  "9fc98c9ff5c4ad790d0f81adf0438ddeadf89bcda629151236fa1dd853c0cba0": "samples/bin/supplemental/negative.exe",
+  "b592b7dfefb3f0179300c8ef941daaf085dacff82e4420163198f446adf89890": "samples/bin/vulnerable.elf",
+  "cb8ba53f377fd62b7519ec067776f58affc4fd02f58be4a351c27a9f96abd923": "samples/bin/negative.exe",
+  "d8de0f1c12bcb68d07ab919b45f4e8b5566bc4e139cd5d03b21759e56ed3942c": "samples/bin/corrected.exe"
+}

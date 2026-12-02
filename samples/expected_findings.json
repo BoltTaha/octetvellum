@@ -1,0 +1,14 @@
+{
+  "rule_ids": ["R001", "R002", "R003", "R004", "R005", "R006"],
+  "samples": [
+    {"id": "elf-vulnerable", "file": "bin/vulnerable.elf", "format": "ELF", "variant": "vulnerable", "expected_rules": ["R001", "R002", "R003", "R004", "R005", "R006"], "expected_missing_mitigations": ["pie", "relro", "full_relro"]},
+    {"id": "elf-corrected", "file": "bin/corrected.elf", "format": "ELF", "variant": "corrected", "expected_rules": [], "expected_missing_mitigations": []},
+    {"id": "elf-negative", "file": "bin/negative.elf", "format": "ELF", "variant": "negative", "expected_rules": [], "expected_missing_mitigations": []},
+    {"id": "mingw-vulnerable", "file": "bin/vulnerable.exe", "format": "PE", "variant": "vulnerable", "expected_rules": ["R001", "R002", "R003", "R004", "R005", "R006"], "expected_missing_mitigations": ["aslr", "high_entropy_va", "cfg"]},
+    {"id": "mingw-corrected", "file": "bin/corrected.exe", "format": "PE", "variant": "corrected", "expected_rules": ["R005"], "expected_missing_mitigations": ["cfg"]},
+    {"id": "mingw-negative", "file": "bin/negative.exe", "format": "PE", "variant": "negative", "expected_rules": ["R005"], "expected_missing_mitigations": ["cfg"]},
+    {"id": "supplemental-pe-vulnerable", "file": "bin/supplemental/vulnerable.exe", "format": "PE", "variant": "vulnerable", "expected_rules": ["R001", "R002", "R003", "R004", "R005", "R006"], "expected_missing_mitigations": ["aslr", "high_entropy_va", "cfg"]},
+    {"id": "supplemental-pe-corrected", "file": "bin/supplemental/corrected.exe", "format": "PE", "variant": "corrected", "expected_rules": ["R005"], "expected_missing_mitigations": ["cfg"]},
+    {"id": "supplemental-pe-negative", "file": "bin/supplemental/negative.exe", "format": "PE", "variant": "negative", "expected_rules": ["R005"], "expected_missing_mitigations": ["cfg"]}
+  ]
+}
